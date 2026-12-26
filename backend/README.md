@@ -10,7 +10,7 @@ El enunciado del 2-2026 exige API REST multicapa, esquema relacional con Postgre
 | --- | --- |
 | Componente espacial (ubicaciones POINT, recorridos LINESTRING y cobertura POLYGON) | Implementado en el esquema de integración y los endpoints de mapas. GiST en cada columna espacial. |
 | Asignación automática de centro al crear un envío (`ST_Contains`) | Implementada mediante `CALL crear_envio(...)`, con registro inicial del evento y rechazo de destinos sin cobertura. |
-| Prueba de entrega a máximo 100 metros del destino | Pendiente: trigger SQL y operación transaccional para confirmar entregas con GPS. |
+| Prueba de entrega a máximo 100 metros del destino | Implementada con triggers SQL (`ST_DWithin` sobre `geography`) y endpoint transaccional para registrar entregas y fallos con GPS. |
 | Asignación y optimización de rutas | Pendiente. Agrupar los paquetes pendientes de un centro en clústeres geográficos para formar rutas equilibradas por vehículo. El enunciado propone `ST_ClusterKMeans` como ejemplo. |
 | Seguimiento desde la última posición del vehículo | Implementado para rutas existentes. La API registra posiciones, calcula distancias geodésicas a paquetes pendientes y devuelve la ruta en GeoJSON. |
 | Mapa de entregas fallidas por sector | Pendiente. Registrar intentos fallidos y agruparlos por comuna en una vista materializada para el mapa. |
@@ -138,6 +138,7 @@ Invoke-RestMethod -Uri 'http://localhost:8080/api/perfil' -Headers $headers
 | `GET /api/paquetes/{id}/eventos` | Según identidad | Historial cronológico del envío |
 | `GET /api/rutas` | Despachador, repartidor (propias) | Rutas visibles |
 | `POST /api/rutas/{id}/posiciones` | Repartidor asignado a ruta en reparto | Posición GPS registrada, 201 |
+| `POST /api/rutas/{rutaId}/paquetes/{paqueteId}/intentos` | Repartidor asignado a ruta en reparto | Intento de entrega o fallo validado con GPS, 201 |
 | `GET /api/rutas/{id}/seguimiento` | Despachador, repartidor asignado | FeatureCollection de seguimiento |
 
 Todas las coordenadas GeoJSON usan orden **[longitud, latitud]** y WGS84 (SRID 4326). Las distancias usan `geography`, en metros. Los tiempos se intercambian en ISO 8601 con zona horaria. La API devuelve `401` ante ausencia o invalidez del token, `403` ante un rol sin autorización, `404` para un recurso inexistente o ajeno, `409` ante conflictos de estado y `422` cuando no hay cobertura o el cliente es inválido. La información de errores SQL queda en los registros del servidor.
@@ -195,7 +196,7 @@ Los scripts `dev/01-schema.sql` y `dev/02-seed.sql` permiten desarrollar y proba
 
 El procedimiento utilizado es `crear_envio(BIGINT, TEXT, DOUBLE PRECISION, DOUBLE PRECISION, NUMERIC, NUMERIC, TIMESTAMPTZ, INOUT BIGINT)`. El último parámetro retorna el ID del paquete. Debe insertar el paquete y su evento inicial de forma atómica, seleccionar un centro mediante `ST_Contains` y emitir los estados SQL `P2001` (fuera de cobertura) y `P2002` (cliente inválido). En caso de superposición de coberturas, el esquema de integración elige el centro más próximo con `ST_Distance` sobre `geography`, con desempate por ID. La frontera se excluye conforme a `ST_Contains`.
 
-La estructura de `ruta_paquete` distingue resultados `Pendiente`, `Entregado`, `Fallido`. Se conserva el historial de intentos y existe una asignación pendiente máxima por paquete. Las futuras operaciones de despacho y entrega deben coordinar el estado de `paquete`, `ruta`, `ruta_paquete` y sus eventos en una transacción.
+La estructura de `ruta_paquete` distingue resultados `Pendiente`, `Entregado`, `Fallido`, guarda `posicion_intento` (con índice GiST) y `motivo_fallo`. Los triggers `trg_validar_prueba_entrega_ruta_paquete` y `trg_validar_prueba_entrega_paquete` exigen una posición GPS válida a como máximo 100 m del destino (`ST_DWithin` sobre `geography`), emitiendo `P2003` (sin GPS) o `P2004` (> 100 m) incluso por SQL directo. Se conserva el historial de intentos y existe una asignación pendiente máxima por paquete. Las futuras operaciones de despacho deben coordinar el estado de `paquete`, `ruta`, `ruta_paquete` y sus eventos en una transacción.
 
 ## Trabajo pendiente del Grupo 5
 
@@ -207,11 +208,11 @@ Las tres tareas siguientes corresponden a los puntos de optimización, prueba de
 - **SQL**. Agrupar por cercanía y acordar cómo medir el equilibrio. Por ejemplo, minimizar diferencias de carga entre vehículos, respetar peso y volumen y devolver los paquetes que quedan sin capacidad. Usar el índice único de asignación pendiente y proteger el proceso ante dos despachos simultáneos.
 - **Prueba**. Preparar al menos dos vehículos y dos repartidores disponibles en un mismo centro y varios destinos sin ruta. Comprobar que ningún paquete se repite, que cada vehículo respeta sus límites y que las rutas aparecen en seguimiento. Los datos actuales tienen un vehículo por centro.
 
-### 2. Registro de intentos y prueba de entrega
+### 2. Registro de intentos y prueba de entrega (implementado)
 
-- **Backend**. Proponer `POST /api/rutas/{rutaId}/paquetes/{paqueteId}/intentos` para el repartidor asignado. Validar ruta activa, paquete pendiente, resultado, GPS del momento y motivo en caso de fallo. Registrar intento, estado y evento en una sola transacción. Conservar cada fallo aunque el paquete se entregue después.
-- **SQL**. Vincular la posición del intento al paquete y a la ruta. El trigger debe impedir marcar el paquete como entregado sin GPS o a más de 100 m del destino, incluso por SQL directo. Se propone `ST_DWithin` con `geography`. Los intentos fallidos alimentan el mapa del punto 3.
-- **Prueba**. Aceptar una entrega a 99 m y otra a 100 m. Rechazar a 101 m y sin GPS. Verificar que el rechazo conserva el estado y que dos solicitudes simultáneas solo cierran una vez el mismo intento.
+- **Endpoint**: `POST /api/rutas/{rutaId}/paquetes/{paqueteId}/intentos` (rol `repartidor` asignado a una ruta `En reparto`).
+- **Cuerpo JSON**: `resultado` (`Entregado` o `Fallido`), `posicion` (GeoJSON `Point`) y `motivo` (obligatorio solo si `resultado` es `Fallido`).
+- **Transacción y SQL**: Bloquea la ruta y la asignación con `FOR UPDATE`, actualiza `ruta_paquete` (disparando la validación de 100 m con `ST_DWithin` sobre `geography`), actualiza el estado del paquete (`Entregado` o `Reprogramado`), registra la posición GPS en `posicion_vehiculo` y guarda el evento en `evento_seguimiento`. Si el GPS supera 100 m (`P2004`) o falta (`P2003`), la API responde `422` y revierte la transacción.
 
 ### 3. Entregas fallidas por comuna
 

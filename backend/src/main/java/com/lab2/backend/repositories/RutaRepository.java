@@ -2,12 +2,15 @@ package com.lab2.backend.repositories;
 
 import com.lab2.backend.config.AuthUser;
 import com.lab2.backend.dto.PuntoGeoJson;
+import com.lab2.backend.dto.RegistrarIntentoRequest;
+import com.lab2.backend.model.IntentoEntrega;
 import com.lab2.backend.model.PosicionVehiculo;
 import com.lab2.backend.model.Ruta;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -38,6 +41,61 @@ public class RutaRepository {
     public Optional<Ruta> buscarParaActualizar(long id, AuthUser actor) {
         return jdbc.query(RUTAS_VISIBLES + " AND r.id = ? FOR UPDATE OF r", MAPA,
                 actor.rol(), actor.rol(), actor.id(), id).stream().findFirst();
+    }
+
+    public Optional<String> buscarResultadoAsignacionParaActualizar(long rutaId, long paqueteId) {
+        return jdbc.query("""
+                SELECT resultado FROM ruta_paquete
+                WHERE ruta_id = ? AND paquete_id = ?
+                FOR UPDATE
+                """, (rs, fila) -> rs.getString("resultado"), rutaId, paqueteId).stream().findFirst();
+    }
+
+    public IntentoEntrega registrarIntento(long rutaId, long paqueteId, RegistrarIntentoRequest solicitud) {
+        boolean entregado = "Entregado".equals(solicitud.resultado());
+        String estadoPaquete = entregado ? "Entregado" : "Reprogramado";
+        String motivo = entregado ? null : solicitud.motivo().trim();
+        String descripcionEvento = entregado
+                ? "Entrega confirmada con verificación GPS"
+                : "Intento de entrega fallido: " + motivo;
+
+        IntentoEntrega intento = jdbc.queryForObject("""
+                UPDATE ruta_paquete rp
+                SET resultado = ?,
+                    fecha_resultado = clock_timestamp(),
+                    posicion_intento = ST_SetSRID(ST_MakePoint(?, ?), 4326),
+                    motivo_fallo = ?
+                FROM paquete p
+                WHERE rp.ruta_id = ? AND rp.paquete_id = ? AND rp.resultado = 'Pendiente'
+                  AND p.id = rp.paquete_id
+                RETURNING rp.ruta_id, rp.paquete_id, rp.resultado, rp.fecha_resultado,
+                          ST_X(rp.posicion_intento) AS longitud, ST_Y(rp.posicion_intento) AS latitud,
+                          round(ST_Distance(rp.posicion_intento::geography, p.destino::geography)::numeric, 2) AS distancia_metros,
+                          rp.motivo_fallo
+                """, (rs, fila) -> {
+            BigDecimal distancia = rs.getBigDecimal("distancia_metros");
+            return new IntentoEntrega(
+                    rs.getLong("ruta_id"),
+                    rs.getLong("paquete_id"),
+                    rs.getString("resultado"),
+                    estadoPaquete,
+                    PuntoGeoJson.de(rs.getDouble("longitud"), rs.getDouble("latitud")),
+                    distancia == null ? null : distancia.doubleValue(),
+                    rs.getString("motivo_fallo"),
+                    rs.getObject("fecha_resultado", OffsetDateTime.class));
+        }, solicitud.resultado(), solicitud.posicion().longitud(), solicitud.posicion().latitud(),
+                motivo, rutaId, paqueteId);
+
+        jdbc.update("UPDATE paquete SET estado = ? WHERE id = ?", estadoPaquete, paqueteId);
+        jdbc.update("""
+                INSERT INTO posicion_vehiculo(ruta_id, posicion)
+                VALUES (?, ST_SetSRID(ST_MakePoint(?, ?), 4326))
+                """, rutaId, solicitud.posicion().longitud(), solicitud.posicion().latitud());
+        jdbc.update("""
+                INSERT INTO evento_seguimiento(paquete_id, estado, descripcion)
+                VALUES (?, ?, ?)
+                """, paqueteId, estadoPaquete, descripcionEvento);
+        return intento;
     }
 
     public PosicionVehiculo registrarPosicion(long rutaId, PuntoGeoJson punto) {

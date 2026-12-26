@@ -2,6 +2,8 @@ package com.lab2.backend.services;
 
 import com.lab2.backend.config.AuthUser;
 import com.lab2.backend.dto.PuntoGeoJson;
+import com.lab2.backend.dto.RegistrarIntentoRequest;
+import com.lab2.backend.model.IntentoEntrega;
 import com.lab2.backend.model.PosicionVehiculo;
 import com.lab2.backend.model.Ruta;
 import com.lab2.backend.repositories.RutaRepository;
@@ -32,6 +34,24 @@ public class RutaService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "La ruta debe estar en reparto para registrar GPS");
         }
         return rutas.registrarPosicion(id, punto);
+    }
+
+    @Transactional
+    public IntentoEntrega registrarIntento(long rutaId, long paqueteId, RegistrarIntentoRequest solicitud,
+                                           AuthUser actor) {
+        Ruta ruta = rutas.buscarParaActualizar(rutaId, actor).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "Ruta no encontrada"));
+        if (!"En reparto".equals(ruta.estado())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "La ruta debe estar en reparto para registrar intentos de entrega");
+        }
+        String resultadoActual = rutas.buscarResultadoAsignacionParaActualizar(rutaId, paqueteId).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "El paquete no está asignado a esta ruta"));
+        if (!"Pendiente".equals(resultadoActual)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "El intento de entrega para este paquete en la ruta ya fue cerrado");
+        }
+        return rutas.registrarIntento(rutaId, paqueteId, solicitud);
     }
 
     public String seguimiento(long id, AuthUser actor) {

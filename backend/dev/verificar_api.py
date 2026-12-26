@@ -131,6 +131,19 @@ def main():
     entregas = {f["properties"]["paqueteId"]: f["properties"]["distanciaMetros"]
                 for f in seguimiento["features"] if f["properties"]["tipo"] == "entrega"}
     assert set(entregas) == {1, 2} and entregas[1] < 1 and 1900 < entregas[2] < 2000
+
+    # Validaciones de prueba de entrega (sin alterar el estado de los paquetes de prueba)
+    intento_lejos = {"resultado": "Entregado", "posicion": punto(-70.664, -33.447)}
+    api("POST", "/api/rutas/1/paquetes/1/intentos", 403, dispatcher, intento_lejos)
+    api("POST", "/api/rutas/1/paquetes/1/intentos", 404, chofer2, intento_lejos)
+    api("POST", "/api/rutas/2/paquetes/3/intentos", 409, chofer2, intento_lejos)
+    api("POST", "/api/rutas/1/paquetes/999/intentos", 404, chofer, intento_lejos)
+    api("POST", "/api/rutas/1/paquetes/1/intentos", 400, chofer, {"resultado": "Entregado"})
+    api("POST", "/api/rutas/1/paquetes/1/intentos", 400, chofer, {"resultado": "Fallido", "posicion": gps})
+    api("POST", "/api/rutas/1/paquetes/1/intentos", 400, chofer,
+        {"resultado": "Entregado", "posicion": gps, "motivo": "No debe venir motivo"})
+    api("POST", "/api/rutas/1/paquetes/1/intentos", 422, chofer, intento_lejos)
+    assert api("GET", "/api/paquetes/1", 200, chofer)["estado"] == "En reparto"
     print("Todas las pruebas de integración pasaron.")
 
 
