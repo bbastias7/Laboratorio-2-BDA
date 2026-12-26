@@ -1,0 +1,196 @@
+{
+  "users": [
+    {
+      "realmRoles": [
+        "despachador"
+      ],
+      "username": "despachador@lab2.test",
+      "credentials": [
+        {
+          "value": "Lab2Demo2026!",
+          "type": "password",
+          "temporary": false
+        }
+      ],
+      "firstName": "Despachador",
+      "emailVerified": true,
+      "id": "52000000-0000-4000-8000-000000000001",
+      "lastName": "Demo",
+      "email": "despachador@lab2.test",
+      "enabled": true
+    },
+    {
+      "realmRoles": [
+        "repartidor"
+      ],
+      "username": "repartidor1@lab2.test",
+      "credentials": [
+        {
+          "value": "Lab2Demo2026!",
+          "type": "password",
+          "temporary": false
+        }
+      ],
+      "firstName": "Repartidor",
+      "emailVerified": true,
+      "id": "52000000-0000-4000-8000-000000000002",
+      "lastName": "Uno",
+      "email": "repartidor1@lab2.test",
+      "enabled": true
+    },
+    {
+      "realmRoles": [
+        "repartidor"
+      ],
+      "username": "repartidor2@lab2.test",
+      "credentials": [
+        {
+          "value": "Lab2Demo2026!",
+          "type": "password",
+          "temporary": false
+        }
+      ],
+      "firstName": "Repartidor",
+      "emailVerified": true,
+      "id": "52000000-0000-4000-8000-000000000003",
+      "lastName": "Dos",
+      "email": "repartidor2@lab2.test",
+      "enabled": true
+    },
+    {
+      "realmRoles": [
+        "cliente"
+      ],
+      "username": "cliente1@lab2.test",
+      "credentials": [
+        {
+          "value": "Lab2Demo2026!",
+          "type": "password",
+          "temporary": false
+        }
+      ],
+      "firstName": "Cliente",
+      "emailVerified": true,
+      "id": "52000000-0000-4000-8000-000000000004",
+      "lastName": "Uno",
+      "email": "cliente1@lab2.test",
+      "enabled": true
+    },
+    {
+      "realmRoles": [
+        "cliente"
+      ],
+      "username": "cliente2@lab2.test",
+      "credentials": [
+        {
+          "value": "Lab2Demo2026!",
+          "type": "password",
+          "temporary": false
+        }
+      ],
+      "firstName": "Cliente",
+      "emailVerified": true,
+      "id": "52000000-0000-4000-8000-000000000005",
+      "lastName": "Dos",
+      "email": "cliente2@lab2.test",
+      "enabled": true
+    }
+  ],
+  "loginWithEmailAllowed": true,
+  "roles": {
+    "realm": [
+      {
+        "name": "cliente"
+      },
+      {
+        "name": "repartidor"
+      },
+      {
+        "name": "despachador"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "logistica-api",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "bearerOnly": true
+    },
+    {
+      "clientId": "logistica-web",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "http://localhost:5173/*"
+      ],
+      "webOrigins": [
+        "http://localhost:5173"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "defaultClientScopes": [
+        "basic",
+        "profile",
+        "email",
+        "roles"
+      ],
+      "protocolMappers": [
+        {
+          "name": "audiencia-logistica",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "logistica-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "logistica-cli",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "redirectUris": [
+        "http://localhost:5173/*"
+      ],
+      "webOrigins": [
+        "http://localhost:5173"
+      ],
+      "attributes": {},
+      "defaultClientScopes": [
+        "basic",
+        "profile",
+        "email",
+        "roles"
+      ],
+      "protocolMappers": [
+        {
+          "name": "audiencia-logistica",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "logistica-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "realm": "logistica-lab2",
+  "enabled": true,
+  "accessTokenLifespan": 300,
+  "displayName": "Logistica Lab 2",
+  "registrationAllowed": false
+}
