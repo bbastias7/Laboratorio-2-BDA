@@ -36,7 +36,7 @@ def api(metodo, ruta, esperado, jwt=None, objeto=None, tipo="application/json"):
         cuerpo = respuesta.read()
         if respuesta.code != esperado:
             raise AssertionError(f"{metodo} {ruta}: esperado {esperado}, obtenido {respuesta.code}: {cuerpo!r}")
-        if esperado < 400 and (ruta.endswith("/mapa") or ruta.endswith("/seguimiento")):
+        if esperado < 400 and ruta.endswith(("/mapa", "/seguimiento", "/entregas-fallidas")):
             assert respuesta.headers.get_content_type() == "application/geo+json"
         print(f"OK {metodo:4} {ruta:45} {respuesta.code}")
         return json.loads(cuerpo) if cuerpo and "json" in respuesta.headers.get("Content-Type", "") else None
@@ -63,6 +63,18 @@ def main():
     mapa = api("GET", "/api/centros/mapa", 200, cliente)
     assert mapa["type"] == "FeatureCollection"
     assert sorted(m["geometry"]["type"] for m in mapa["features"]) == ["Point", "Point", "Polygon", "Polygon"]
+
+    ruta_reporte = "/api/reportes/entregas-fallidas"
+    api("GET", ruta_reporte, 401)
+    api("GET", ruta_reporte, 403, cliente)
+    api("GET", ruta_reporte, 403, chofer)
+    reporte = api("GET", ruta_reporte, 200, dispatcher)
+    assert reporte["type"] == "FeatureCollection" and reporte["sinComuna"] >= 0
+    assert datetime.fromisoformat(reporte["actualizadoEn"]).tzinfo is not None
+    assert [f["properties"]["comunaId"] for f in reporte["features"]] == [1, 2]
+    for comuna in reporte["features"]:
+        assert comuna["geometry"]["type"] == "MultiPolygon"
+        assert comuna["properties"]["intentosFallidos"] >= 0
 
     listado = api("GET", "/api/paquetes", 200, cliente)
     assert listado and all(p["clienteId"] == 4 for p in listado)

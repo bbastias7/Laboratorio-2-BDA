@@ -13,9 +13,9 @@ El enunciado del 2-2026 exige API REST multicapa, esquema relacional con Postgre
 | Prueba de entrega a máximo 100 metros del destino | Implementada con triggers SQL (`ST_DWithin` sobre `geography`) y endpoint transaccional para registrar entregas y fallos con GPS. |
 | Asignación y optimización de rutas | Pendiente. Agrupar los paquetes pendientes de un centro en clústeres geográficos para formar rutas equilibradas por vehículo. El enunciado propone `ST_ClusterKMeans` como ejemplo. |
 | Seguimiento desde la última posición del vehículo | Implementado para rutas existentes. La API registra posiciones, calcula distancias geodésicas a paquetes pendientes y devuelve la ruta en GeoJSON. |
-| Mapa de entregas fallidas por sector | Pendiente. Registrar intentos fallidos y agruparlos por comuna en una vista materializada para el mapa. |
+| Mapa de entregas fallidas por sector | Vista materializada y consulta GeoJSON para el despachador implementadas con comunas ficticias. Falta la visualización web. |
 
-El esquema relaciona centros, vehículos, repartidores, rutas, paquetes y eventos. Los datos de prueba ya traen dos rutas asignadas. Los envíos nuevos quedan en estado `Registrado` hasta que se implemente la planificación. La entrega completa requiere conectar los tres módulos pendientes, el frontend y el SQL definitivo, documentar el arranque en el README principal y preparar la carpeta de presentación.
+El esquema relaciona centros, vehículos, repartidores, rutas, paquetes y eventos. Los datos de prueba ya traen dos rutas asignadas. Los envíos nuevos quedan en estado `Registrado` hasta que se implemente la planificación. Para la entrega falta planificar las rutas, integrar el frontend y el SQL definitivo, documentar el arranque en el README principal y preparar la presentación.
 
 ## Estructura
 
@@ -52,7 +52,7 @@ Requisitos: JDK 25, Docker Desktop o Docker Engine con Compose y acceso inicial 
    docker compose -p logistica-lab2-dev -f dev/compose.yaml up -d --wait
    ```
 
-   PostgreSQL escucha en `localhost:55432`, base `logistica_lab2`, usuario `logistica`. Keycloak escucha en `http://localhost:8081` con el realm `logistica-lab2`. El esquema y sus datos se cargan cuando se crea por primera vez el volumen de desarrollo. Si ya existe una base del equipo, ajustar las variables y coordinar la integración del esquema antes de usar este entorno.
+   PostgreSQL escucha en `localhost:55432`, base `logistica_lab2`, usuario `logistica`. Keycloak escucha en `http://localhost:8081` con el realm `logistica-lab2`. El esquema y sus datos se cargan cuando se crea por primera vez el volumen de desarrollo. Para actualizar un volumen anterior con soporte de intentos, seguir las [instrucciones del reporte](#reporte-de-entregas-fallidas-por-comuna). Si ya existe una base del equipo, ajustar las variables y coordinar la integración del esquema antes de usar este entorno.
 
 3. Compilar y ejecutar las pruebas Maven.
 
@@ -140,6 +140,7 @@ Invoke-RestMethod -Uri 'http://localhost:8080/api/perfil' -Headers $headers
 | `POST /api/rutas/{id}/posiciones` | Repartidor asignado a ruta en reparto | Posición GPS registrada, 201 |
 | `POST /api/rutas/{rutaId}/paquetes/{paqueteId}/intentos` | Repartidor asignado a ruta en reparto | Intento de entrega o fallo validado con GPS, 201 |
 | `GET /api/rutas/{id}/seguimiento` | Despachador, repartidor asignado | FeatureCollection de seguimiento |
+| `GET /api/reportes/entregas-fallidas` | Despachador | GeoJSON con el último recuento de fallos por comuna |
 
 Todas las coordenadas GeoJSON usan orden **[longitud, latitud]** y WGS84 (SRID 4326). Las distancias usan `geography`, en metros. Los tiempos se intercambian en ISO 8601 con zona horaria. La API devuelve `401` ante ausencia o invalidez del token, `403` ante un rol sin autorización, `404` para un recurso inexistente o ajeno, `409` ante conflictos de estado y `422` cuando no hay cobertura o el cliente es inválido. La información de errores SQL queda en los registros del servidor.
 
@@ -192,32 +193,51 @@ La distancia estima la separación geodésica directa desde el último GPS recib
 
 ## Contrato de integración con el equipo de base de datos
 
-Los scripts `dev/01-schema.sql` y `dev/02-seed.sql` permiten desarrollar y probar el backend de forma independiente. El equipo SQL debe integrar los nombres y tipos que utiliza la API, o acordar cambios con el equipo backend. La versión final del script de base de datos deberá incluir las reglas pendientes, vistas materializadas y datos completos.
+Los scripts `dev/01-schema.sql`, `dev/02-seed.sql` y `dev/03-reporte-fallos.sql` permiten desarrollar y probar el backend de forma independiente. El equipo SQL debe integrar los nombres y tipos que utiliza la API, o acordar cambios con el equipo backend. La versión final del script de base de datos deberá incluir las reglas pendientes, vistas materializadas y datos completos.
 
 El procedimiento utilizado es `crear_envio(BIGINT, TEXT, DOUBLE PRECISION, DOUBLE PRECISION, NUMERIC, NUMERIC, TIMESTAMPTZ, INOUT BIGINT)`. El último parámetro retorna el ID del paquete. Debe insertar el paquete y su evento inicial de forma atómica, seleccionar un centro mediante `ST_Contains` y emitir los estados SQL `P2001` (fuera de cobertura) y `P2002` (cliente inválido). En caso de superposición de coberturas, el esquema de integración elige el centro más próximo con `ST_Distance` sobre `geography`, con desempate por ID. La frontera se excluye conforme a `ST_Contains`.
 
 La estructura de `ruta_paquete` distingue resultados `Pendiente`, `Entregado`, `Fallido`, guarda `posicion_intento` (con índice GiST) y `motivo_fallo`. Los triggers `trg_validar_prueba_entrega_ruta_paquete` y `trg_validar_prueba_entrega_paquete` exigen una posición GPS válida a como máximo 100 m del destino (`ST_DWithin` sobre `geography`), emitiendo `P2003` (sin GPS) o `P2004` (> 100 m) incluso por SQL directo. Se conserva el historial de intentos y existe una asignación pendiente máxima por paquete. Las futuras operaciones de despacho deben coordinar el estado de `paquete`, `ruta`, `ruta_paquete` y sus eventos en una transacción.
 
-## Trabajo pendiente del Grupo 5
+## Estado de los módulos del Grupo 5
 
-Las tres tareas siguientes corresponden a los puntos de optimización, prueba de entrega y vista materializada del enunciado. Las rutas HTTP, los roles concretos y los criterios de balance son propuestas de integración. Los endpoints de esta sección todavía están pendientes.
+La planificación de rutas sigue pendiente. El registro de intentos y la consulta del reporte ya están disponibles en la API.
 
-### 1. Planificación y asignación
+### Planificación y asignación
 
 - **Backend**. Proponer `POST /api/centros/{id}/rutas` para el despachador. Seleccionar paquetes pendientes del centro sin asignación activa, validar vehículos y repartidores disponibles y guardar la asignación, la trayectoria y los eventos de salida. La operación debe permitir iniciar la ruta para habilitar el registro GPS.
 - **SQL**. Agrupar por cercanía y acordar cómo medir el equilibrio. Por ejemplo, minimizar diferencias de carga entre vehículos, respetar peso y volumen y devolver los paquetes que quedan sin capacidad. Usar el índice único de asignación pendiente y proteger el proceso ante dos despachos simultáneos.
 - **Prueba**. Preparar al menos dos vehículos y dos repartidores disponibles en un mismo centro y varios destinos sin ruta. Comprobar que ningún paquete se repite, que cada vehículo respeta sus límites y que las rutas aparecen en seguimiento. Los datos actuales tienen un vehículo por centro.
 
-### 2. Registro de intentos y prueba de entrega (implementado)
+### Registro de intentos y prueba de entrega
 
 - **Endpoint**: `POST /api/rutas/{rutaId}/paquetes/{paqueteId}/intentos` (rol `repartidor` asignado a una ruta `En reparto`).
 - **Cuerpo JSON**: `resultado` (`Entregado` o `Fallido`), `posicion` (GeoJSON `Point`) y `motivo` (obligatorio solo si `resultado` es `Fallido`).
 - **Transacción y SQL**: Bloquea la ruta y la asignación con `FOR UPDATE`, actualiza `ruta_paquete` (disparando la validación de 100 m con `ST_DWithin` sobre `geography`), actualiza el estado del paquete (`Entregado` o `Reprogramado`), registra la posición GPS en `posicion_vehiculo` y guarda el evento en `evento_seguimiento`. Si el GPS supera 100 m (`P2004`) o falta (`P2003`), la API responde `422` y revierte la transacción.
 
-### 3. Entregas fallidas por comuna
+### Reporte de entregas fallidas por comuna
 
-- **Backend**. Proponer `GET /api/reportes/entregas-fallidas` para el despachador. Entregar una FeatureCollection de comunas con su cantidad de intentos fallidos y acordar con el frontend la fecha de actualización del mapa.
-- **SQL**. Incorporar comunas con polígonos e índice GiST. Acordar con el módulo de intentos qué ubicación define el sector, por ejemplo el destino al momento del fallo. Crear y refrescar la vista materializada que cuenta intentos por comuna, evitando duplicados en límites comunales.
-- **Prueba**. Sembrar dos fallos del mismo paquete en una comuna y un fallo en otra. Tras una entrega exitosa y el refresco, el mapa debe conservar los conteos 2 y 1.
+`GET /api/reportes/entregas-fallidas` requiere un token de despachador y devuelve una `FeatureCollection` con tipo `application/geo+json`. Cada comuna aparece como `MultiPolygon` con las propiedades `comunaId`, `nombre` e `intentosFallidos`, incluso cuando el total es cero. Poniente y Oriente son rectángulos ficticios de prueba. Para usar el mapa con datos reales se deben cargar los límites comunales en `comuna` (SRID 4326).
+
+Cada asignación con resultado `Fallido` cuenta una vez según el GPS registrado en `ruta_paquete.posicion_intento`. Los reintentos en otras rutas se suman aunque el paquete se entregue después. En un borde compartido o solapamiento gana el menor ID de comuna. El campo superior `sinComuna` cuenta los fallos sin GPS o fuera de los polígonos. El reporte omite datos personales y posiciones individuales.
+
+**Instalación.** Compose aplica `03-reporte-fallos.sql` automáticamente en bases nuevas. Si el volumen ya tiene el esquema de intentos con `posicion_intento` y aún no tiene el reporte, ejecutar una sola vez desde `backend/` tras levantar Compose.
+
+```powershell
+docker compose -p logistica-lab2-dev -f dev/compose.yaml exec -T db psql -U logistica -d logistica_lab2 -v ON_ERROR_STOP=1 -f /docker-entrypoint-initdb.d/03-reporte-fallos.sql
+```
+
+**Actualización manual.** Tras registrar fallos o cambiar los límites, el responsable de la base debe refrescar la vista antes de consultar el mapa. `actualizadoEn` indica el inicio del último refresco o de la creación inicial. Leer el reporte no lo recalcula. Para la consulta usar un JWT obtenido con `despachador@lab2.test`.
+
+```powershell
+docker compose -p logistica-lab2-dev -f dev/compose.yaml exec -T db psql -U logistica -d logistica_lab2 -v ON_ERROR_STOP=1 -c "REFRESH MATERIALIZED VIEW entregas_fallidas_por_comuna"
+Invoke-RestMethod -Uri 'http://localhost:8080/api/reportes/entregas-fallidas' -Headers @{Authorization="Bearer $jwt"; Accept="application/geo+json"}
+```
+
+**Prueba SQL.** Con las comunas de demostración, este script comprueba dos fallos en Poniente (uno en el límite), uno en Oriente y otro fuera del mapa. Verifica el total después de entregar el paquete y revierte los datos de prueba.
+
+```powershell
+Get-Content -Raw -Encoding UTF8 dev/verificar_reporte.sql | docker compose -p logistica-lab2-dev -f dev/compose.yaml exec -T db psql -U logistica -d logistica_lab2 -v ON_ERROR_STOP=1
+```
 
 Se puede avanzar en paralelo usando las rutas de prueba para entregas y fallos sintéticos para el mapa. Para validar la integración completa, crear un envío, asignarlo a una ruta, iniciar el reparto, registrar GPS, consultar el seguimiento, registrar el intento y refrescar el reporte. Los CRUD adicionales y las reglas heredadas del Laboratorio 1 quedan sujetos a los flujos que defina el grupo.
