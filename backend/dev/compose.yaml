@@ -11,6 +11,7 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./01-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
       - ./02-seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+      - ./03-reporte-fallos.sql:/docker-entrypoint-initdb.d/03-reporte-fallos.sql:ro
     healthcheck:
       test:
         - CMD-SHELL
