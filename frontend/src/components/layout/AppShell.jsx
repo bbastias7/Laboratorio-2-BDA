@@ -93,7 +93,7 @@ export function AppShell() {
         <Outlet />
       </main>
       <footer className="footer">
-        <p>Logística G5 · Proyecto del Laboratorio 1 de Bases de Datos Avanzadas</p>
+        <p>Logística G5 · Proyecto del Laboratorio 2 de Bases de Datos Avanzadas</p>
       </footer>
     </div>
   );
