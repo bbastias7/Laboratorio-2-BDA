@@ -54,6 +54,19 @@ public class RutaService {
         return rutas.registrarIntento(rutaId, paqueteId, solicitud);
     }
 
+    @Transactional
+    public String planificar(long centroId) {
+        return rutas.planificar(centroId);
+    }
+
+    @Transactional
+    public Ruta iniciar(long id, AuthUser actor) {
+        rutas.buscarParaActualizar(id, actor).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "Ruta no encontrada"));
+        rutas.iniciar(id);
+        return rutas.buscarParaActualizar(id, actor).orElseThrow();
+    }
+
     public String seguimiento(long id, AuthUser actor) {
         return rutas.seguimiento(id, actor).orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.NOT_FOUND, "Ruta no encontrada"));

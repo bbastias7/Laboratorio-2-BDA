@@ -32,6 +32,11 @@ public class RutaController {
         return rutas.listar(AuthUser.from(jwt));
     }
 
+    @PostMapping("/{id}/iniciar")
+    public Ruta iniciar(@PathVariable @Positive long id, @AuthenticationPrincipal Jwt jwt) {
+        return rutas.iniciar(id, AuthUser.from(jwt));
+    }
+
     @PostMapping("/{id}/posiciones")
     @PreAuthorize("hasRole('REPARTIDOR')")
     @ResponseStatus(HttpStatus.CREATED)

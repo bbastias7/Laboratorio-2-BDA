@@ -12,8 +12,10 @@ import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 @Repository
 public class RutaRepository {
@@ -108,6 +110,50 @@ public class RutaRepository {
                 rs.getObject("registrada_en", OffsetDateTime.class)), rutaId, punto.longitud(), punto.latitud());
     }
 
+    public String planificar(long centroId) {
+        // The procedure returns the new route ids and how many packages did not fit.
+        Planificacion plan = jdbc.queryForObject("CALL planificar_rutas(?, NULL, NULL)", (rs, fila) ->
+                new Planificacion(Arrays.stream((Object[]) rs.getArray("p_rutas").getArray())
+                        .map(String::valueOf).collect(Collectors.joining(",")),
+                        rs.getInt("p_sin_asignar")), centroId);
+        return jdbc.queryForObject("""
+                WITH nuevas AS (
+                    SELECT r.*, v.patente, u.nombre AS repartidor
+                    FROM ruta r
+                    JOIN vehiculo v ON v.id = r.vehiculo_id
+                    JOIN repartidor d ON d.id = r.repartidor_id
+                    JOIN usuario u ON u.id = d.usuario_id
+                    WHERE r.id = ANY(string_to_array(?, ',')::bigint[])
+                ), elementos AS (
+                    SELECT n.id AS ruta_id, 0 AS orden, n.trayectoria AS geom,
+                        jsonb_build_object('tipo', 'ruta', 'rutaId', n.id, 'vehiculoId', n.vehiculo_id,
+                            'patente', n.patente, 'repartidor', n.repartidor,
+                            'paquetes', count(rp.paquete_id), 'pesoKg', sum(p.peso),
+                            'longitudMetros', round(ST_Length(n.trayectoria::geography)::numeric, 2)) AS propiedades
+                    FROM nuevas n
+                    JOIN ruta_paquete rp ON rp.ruta_id = n.id
+                    JOIN paquete p ON p.id = rp.paquete_id
+                    GROUP BY n.id, n.trayectoria, n.vehiculo_id, n.patente, n.repartidor
+                    UNION ALL
+                    SELECT rp.ruta_id, rp.orden, p.destino,
+                        jsonb_build_object('tipo', 'entrega', 'rutaId', rp.ruta_id, 'orden', rp.orden,
+                            'paqueteId', p.id, 'codigo', p.codigo)
+                    FROM nuevas n JOIN ruta_paquete rp ON rp.ruta_id = n.id JOIN paquete p ON p.id = rp.paquete_id
+                )
+                SELECT jsonb_build_object('type', 'FeatureCollection', 'sinAsignar', ?::int,
+                    'features', COALESCE(jsonb_agg(jsonb_build_object('type', 'Feature',
+                        'geometry', ST_AsGeoJSON(geom)::jsonb, 'properties', propiedades)
+                        ORDER BY ruta_id, orden), '[]'::jsonb))::text
+                FROM elementos
+                """, String.class, plan.rutas(), plan.sinAsignar());
+    }
+
+    private record Planificacion(String rutas, int sinAsignar) { }
+
+    public void iniciar(long rutaId) {
+        jdbc.update("CALL iniciar_ruta(?)", rutaId);
+    }
+
     public Optional<String> seguimiento(long id, AuthUser actor) {
         // Una sola consulta para obtener una instantánea coherente de la ruta, GPS y entregas pendientes.
         return jdbc.query("""
@@ -118,20 +164,38 @@ public class RutaRepository {
                     SELECT pv.posicion, pv.registrada_en FROM posicion_vehiculo pv
                     JOIN ruta_visible r ON r.id = pv.ruta_id
                     ORDER BY pv.registrada_en DESC, pv.id DESC LIMIT 1
+                ), pendientes AS (
+                    SELECT p.id, p.codigo, p.direccion_destino, p.destino, rp.orden
+                    FROM ruta_visible r JOIN ruta_paquete rp ON rp.ruta_id = r.id
+                    JOIN paquete p ON p.id = rp.paquete_id
+                    WHERE rp.resultado = 'Pendiente'
+                ), tramos AS (
+                    -- Each leg goes from the previous stop (the vehicle for the first one) to the next.
+                    SELECT q.id, ST_Distance(COALESCE(lag(q.destino) OVER w, u.posicion)::geography,
+                                             q.destino::geography) AS metros, q.orden
+                    FROM pendientes q JOIN ultima u ON true
+                    WINDOW w AS (ORDER BY q.orden, q.id)
+                ), recorrido AS (
+                    SELECT id, sum(metros) OVER (ORDER BY orden, id) AS metros FROM tramos
                 ), elementos AS (
                     SELECT 0 AS orden, 0::bigint AS elemento_id, r.trayectoria AS geom,
                         jsonb_build_object('tipo', 'ruta', 'rutaId', r.id) AS propiedades
                     FROM ruta_visible r WHERE r.trayectoria IS NOT NULL
                     UNION ALL
-                    SELECT 1, 0::bigint, u.posicion,
+                    SELECT 1, 0::bigint,
+                        ST_MakeLine(u.posicion, ST_MakeLine(q.destino ORDER BY q.orden, q.id)),
+                        jsonb_build_object('tipo', 'restante')
+                    FROM ultima u JOIN pendientes q ON true
+                    GROUP BY u.posicion
+                    UNION ALL
+                    SELECT 2, 0::bigint, u.posicion,
                         jsonb_build_object('tipo', 'vehiculo', 'registradaEn', u.registrada_en) FROM ultima u
                     UNION ALL
-                    SELECT 2, p.id, p.destino,
-                        jsonb_build_object('tipo', 'entrega', 'paqueteId', p.id, 'codigo', p.codigo,
-                            'distanciaMetros', round(ST_Distance(u.posicion::geography, p.destino::geography)::numeric, 2))
-                    FROM ruta_visible r JOIN ruta_paquete rp ON rp.ruta_id = r.id
-                    JOIN paquete p ON p.id = rp.paquete_id LEFT JOIN ultima u ON true
-                    WHERE rp.resultado = 'Pendiente'
+                    SELECT 3, COALESCE(q.orden, 0)::bigint * 1000000 + q.id, q.destino,
+                        jsonb_build_object('tipo', 'entrega', 'paqueteId', q.id, 'codigo', q.codigo, 'direccion', q.direccion_destino, 'orden', q.orden,
+                            'distanciaMetros', round(ST_Distance(u.posicion::geography, q.destino::geography)::numeric, 2),
+                            'distanciaRecorridoMetros', round(t.metros::numeric, 2))
+                    FROM pendientes q LEFT JOIN ultima u ON true LEFT JOIN recorrido t ON t.id = q.id
                 )
                 SELECT jsonb_build_object('type', 'FeatureCollection',
                     'rutaId', r.id, 'vehiculoId', r.vehiculo_id, 'estado', r.estado,

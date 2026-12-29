@@ -36,7 +36,7 @@ def api(metodo, ruta, esperado, jwt=None, objeto=None, tipo="application/json"):
         cuerpo = respuesta.read()
         if respuesta.code != esperado:
             raise AssertionError(f"{metodo} {ruta}: esperado {esperado}, obtenido {respuesta.code}: {cuerpo!r}")
-        if esperado < 400 and ruta.endswith(("/mapa", "/seguimiento", "/entregas-fallidas")):
+        if esperado < 400 and ruta.endswith(("/mapa", "/seguimiento", "/entregas-fallidas", "/actualizar", "/1/rutas")):
             assert respuesta.headers.get_content_type() == "application/geo+json"
         print(f"OK {metodo:4} {ruta:45} {respuesta.code}")
         return json.loads(cuerpo) if cuerpo and "json" in respuesta.headers.get("Content-Type", "") else None
@@ -71,7 +71,9 @@ def main():
     reporte = api("GET", ruta_reporte, 200, dispatcher)
     assert reporte["type"] == "FeatureCollection" and reporte["sinComuna"] >= 0
     assert datetime.fromisoformat(reporte["actualizadoEn"]).tzinfo is not None
-    assert [f["properties"]["comunaId"] for f in reporte["features"]] == [1, 2]
+    assert len(reporte["features"]) == 32
+    fallos = {f["properties"]["nombre"]: f["properties"]["intentosFallidos"] for f in reporte["features"]}
+    assert fallos["Estación Central"] > fallos["Santiago"] > fallos["Recoleta"] > 0
     for comuna in reporte["features"]:
         assert comuna["geometry"]["type"] == "MultiPolygon"
         assert comuna["properties"]["intentosFallidos"] >= 0
@@ -156,6 +158,45 @@ def main():
         {"resultado": "Entregado", "posicion": gps, "motivo": "No debe venir motivo"})
     api("POST", "/api/rutas/1/paquetes/1/intentos", 422, chofer, intento_lejos)
     assert api("GET", "/api/paquetes/1", 200, chofer)["estado"] == "En reparto"
+    # Route planning, route life cycle and report refresh.
+    plan_url = "/api/centros/1/rutas"
+    api("POST", plan_url, 403, chofer)
+    api("POST", "/api/centros/999/rutas", 404, dispatcher)
+    plan = api("POST", plan_url, 201, dispatcher)
+    rutas_nuevas = [f["properties"] for f in plan["features"] if f["properties"]["tipo"] == "ruta"]
+    paradas = [f["properties"] for f in plan["features"] if f["properties"]["tipo"] == "entrega"]
+    assert len(rutas_nuevas) == 2, "repartidor 3 and 4 are the only free drivers"
+    assert len({p["paqueteId"] for p in paradas}) == len(paradas) == sum(r["paquetes"] for r in rutas_nuevas)
+    assert max(r["paquetes"] for r in rutas_nuevas) - min(r["paquetes"] for r in rutas_nuevas) <= 1
+    api("POST", plan_url, 409, dispatcher)
+
+    elegida = rutas_nuevas[0]
+    chofer_elegido = token("repartidor3" if elegida["repartidor"] == "Repartidor Tres" else "repartidor4")
+    url = f"/api/rutas/{elegida['rutaId']}"
+    api("POST", url + "/iniciar", 404, chofer)
+    assert api("POST", url + "/iniciar", 200, chofer_elegido)["estado"] == "En reparto"
+    api("POST", url + "/iniciar", 409, chofer_elegido)
+    mias = sorted((p for p in paradas if p["rutaId"] == elegida["rutaId"]), key=lambda p: p["orden"])
+    api("POST", url + "/posiciones", 201, chofer_elegido, punto(-70.665, -33.445))
+    seguimiento = api("GET", url + "/seguimiento", 200, chofer_elegido)
+    assert any(f["properties"]["tipo"] == "restante" for f in seguimiento["features"])
+    recorrido = [f["properties"]["distanciaRecorridoMetros"] for f in seguimiento["features"]
+                 if f["properties"]["tipo"] == "entrega"]
+    assert recorrido == sorted(recorrido)
+
+    antes = sum(f["properties"]["intentosFallidos"] for f in reporte["features"])
+    for indice, parada in enumerate(mias):
+        destino = api("GET", f"/api/paquetes/{parada['paqueteId']}", 200, chofer_elegido)["destino"]
+        cuerpo = {"resultado": "Entregado", "posicion": destino}
+        if indice == 0:
+            cuerpo = {"resultado": "Fallido", "posicion": destino, "motivo": "Sin moradores"}
+        api("POST", f"{url}/paquetes/{parada['paqueteId']}/intentos", 201, chofer_elegido, cuerpo)
+    finalizada = next(r for r in api("GET", "/api/rutas", 200, dispatcher) if r["id"] == elegida["rutaId"])
+    assert finalizada["estado"] == "Finalizada"
+    api("POST", ruta_reporte + "/actualizar", 403, chofer)
+    nuevo_reporte = api("POST", ruta_reporte + "/actualizar", 200, dispatcher)
+    despues = sum(f["properties"]["intentosFallidos"] for f in nuevo_reporte["features"])
+    assert despues + nuevo_reporte["sinComuna"] == antes + reporte["sinComuna"] + 1
     print("Todas las pruebas de integración pasaron.")
 
 

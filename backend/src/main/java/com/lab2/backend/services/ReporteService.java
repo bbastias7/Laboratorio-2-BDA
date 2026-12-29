@@ -11,6 +11,11 @@ public class ReporteService {
         this.reportes = reportes;
     }
 
+    public String actualizarEntregasFallidas() {
+        reportes.actualizar();
+        return reportes.entregasFallidas();
+    }
+
     public String entregasFallidas() {
         return reportes.entregasFallidas();
     }

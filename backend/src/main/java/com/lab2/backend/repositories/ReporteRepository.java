@@ -11,6 +11,10 @@ public class ReporteRepository {
         this.jdbc = jdbc;
     }
 
+    public void actualizar() {
+        jdbc.execute("REFRESH MATERIALIZED VIEW CONCURRENTLY entregas_fallidas_por_comuna");
+    }
+
     public String entregasFallidas() {
         return jdbc.queryForObject("""
                 SELECT jsonb_build_object(
