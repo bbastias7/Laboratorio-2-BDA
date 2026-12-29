@@ -1,3 +1,5 @@
+import { mapa } from '../../api';
+import { MapView } from '../../components/map/MapView.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { reportes } from '../../api';
 import { useAsync } from '../../hooks/useAsync.js';
@@ -34,6 +36,7 @@ export function Reportes() {
   const rend = useAsync((s) => reportes.rendimiento(s), []);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshed, setRefreshed] = useState(null);
+  const fallidas = useAsync((signal) => mapa.entregasFallidas(signal), [refreshed]);
   const [refreshError, setRefreshError] = useState(null);
   const refreshedRef = useRef(null);
   useEffect(() => { if (refreshed || refreshError) refreshedRef.current?.focus(); }, [refreshed, refreshError]);
@@ -103,6 +106,19 @@ export function Reportes() {
       </div>
 
       <ViewFreshnessNote>{refreshed ? ` Último refresco hecho desde esta sesión: ${formatDateTime(refreshed)}.` : ''}</ViewFreshnessNote>
+
+      <section className="section" aria-labelledby="fallidas-title">
+        <h2 id="fallidas-title">Entregas fallidas por comuna</h2>
+        {fallidas.error && <ErrorState kind={errorKind(fallidas.error)} title="No pudimos cargar el mapa" message={fallidas.error.message} action={{ label: 'Reintentar', onClick: fallidas.reload }} />}
+        <p className="notice">El color es más intenso donde la tasa de fallo es mayor. Haz clic en una comuna para ver las cifras.</p>
+        <MapView
+          label="Mapa de entregas fallidas por comuna"
+          layers={[{
+            id: 'fallidas',
+            data: fallidas.data && { ...fallidas.data, features: fallidas.data.features.map((f) => ({ ...f, properties: { ...f.properties, tipo: 'fallidas' } })) },
+          }]}
+        />
+      </section>
 
       <section className="section" aria-labelledby="alertas-title">
         <div className="section-head">
