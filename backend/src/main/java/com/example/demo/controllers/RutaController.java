@@ -6,6 +6,8 @@ import com.example.demo.entities.RutaEntity;
 import com.example.demo.config.AuthUser;
 import com.example.demo.services.RutaService;
 import jakarta.validation.Valid;
+import com.example.demo.geo.GeoJson;
+import com.example.demo.dto.Dtos.OptimizarRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -42,6 +44,20 @@ public class RutaController {
     public ResponseEntity<RutaEntity> saveRuta(@Valid @RequestBody RutaEntity rutaEntity) {
         RutaEntity nuevaRuta =  rutaService.saveRuta(rutaEntity);
         return ResponseEntity.status(HttpStatus.CREATED).body(nuevaRuta);
+    }
+
+    @PostMapping("/optimizar")
+    @PreAuthorize("hasRole('DESPACHADOR')")
+    public ResponseEntity<String> optimizar(@Valid @RequestBody OptimizarRequest req) {
+        return ResponseEntity.status(HttpStatus.CREATED).header("Content-Type", GeoJson.MEDIA_TYPE)
+                .body(rutaService.optimizar(req.centroDistId()));
+    }
+
+    @GetMapping("/{id}/seguimiento")
+    @PreAuthorize("hasAnyRole('DESPACHADOR','REPARTIDOR')")
+    public ResponseEntity<String> seguimiento(@PathVariable Integer id, @AuthenticationPrincipal Jwt jwt) {
+        return ResponseEntity.ok().header("Content-Type", GeoJson.MEDIA_TYPE)
+                .body(rutaService.seguimiento(id, AuthUser.from(jwt)));
     }
 
     @PostMapping("/asignar")

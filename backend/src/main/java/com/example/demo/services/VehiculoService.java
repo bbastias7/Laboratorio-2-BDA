@@ -1,5 +1,8 @@
 package com.example.demo.services;
 
+import org.springframework.security.access.AccessDeniedException;
+import com.example.demo.geo.GeoJson;
+import com.example.demo.config.AuthUser;
 import com.example.demo.dto.Pagina;
 import com.example.demo.entities.VehiculoEntity;
 import com.example.demo.repositories.VehiculoRepository;
@@ -95,6 +98,13 @@ public class VehiculoService {
         }
         if (vehiculo.getCapacidadVolumen() == null || vehiculo.getCapacidadVolumen().signum() <= 0) {
             throw new IllegalArgumentException("La capacidad de volumen debe ser mayor a 0.");
+        }
+    }
+
+    public void registrarPosicion(Integer vehiculoId, Object ubicacion, AuthUser u) {
+        String punto = GeoJson.parsePoint(ubicacion).toGeoJson();
+        if (vehiculoRepository.insertarPosicion(vehiculoId, punto, u.uid()) == 0) {
+            throw new AccessDeniedException("El vehículo no tiene una ruta pendiente suya");
         }
     }
 }

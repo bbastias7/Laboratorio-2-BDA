@@ -2,6 +2,7 @@ package com.example.demo.repositories;
 import com.example.demo.dto.Pagina;
 import com.example.demo.entities.VehiculoEntity;
 
+import com.example.demo.geo.GeoJson;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -125,5 +126,13 @@ public class VehiculoRepository {
         if (vehiculo.getCentroDistId() == null) {
             throw new IllegalArgumentException("El vehículo debe tener un centro de distribución válido");
         }
+    }
+
+    public int insertarPosicion(Integer vehiculoId, String puntoGeoJson, Integer usuarioRepartidor) {
+        return jdbcTemplate.update("INSERT INTO posicion_vehiculo (vehiculo_id, ubicacion) SELECT ?, "
+                + GeoJson.GEOM_FROM_GEOJSON + " WHERE EXISTS (SELECT 1 FROM ruta r"
+                + " JOIN repartidor d ON d.id = r.repartidor_id JOIN ruta_paquete rp ON rp.ruta_id = r.id"
+                + " WHERE r.vehiculo_id = ? AND d.usuario_id = ? AND rp.resultado = 'Pendiente')",
+                vehiculoId, puntoGeoJson, vehiculoId, usuarioRepartidor);
     }
 }

@@ -106,4 +106,16 @@ public class RutaService {
             throw new IllegalArgumentException("El ID del vehículo es obligatorio");
         }
     }
+
+    @Transactional
+    public String optimizar(Integer centroId) {
+        var plan = rutaRepository.planificar(centroId);
+        return rutaRepository.geoJsonRutas(plan.rutas(), plan.sinAsignar());
+    }
+
+    /** despachador sees any route; repartidor only its own. */
+    public String seguimiento(Integer rutaId, AuthUser u) {
+        findVisibleById(rutaId, u);
+        return rutaRepository.seguimiento(rutaId);
+    }
 }

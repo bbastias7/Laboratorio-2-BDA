@@ -2,6 +2,7 @@ package com.example.demo.repositories;
 
 import com.example.demo.dto.Pagina;
 import com.example.demo.entities.RutaEntity;
+import com.example.demo.geo.GeoJson;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -132,4 +133,72 @@ public class RutaRepository {
         );
     }
 
+    /** F3: plans one route per free vehicle; returns the new route ids and the packages left out. */
+    public PlanResult planificar(int centroId) {
+        return jdbcTemplate.queryForObject("CALL planificar_rutas(?, NULL, NULL)", (rs, i) -> {
+            Integer[] ids = (Integer[]) rs.getArray(1).getArray();
+            return new PlanResult(List.of(ids), rs.getInt(2));
+        }, centroId);
+    }
+
+    public record PlanResult(List<Integer> rutas, int sinAsignar) {}
+
+    /** FeatureCollection with the planned routes and their stops. */
+    public String geoJsonRutas(List<Integer> ids, int sinAsignar) {
+        String lista = ids.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
+        String features = GeoJson.featureCollection("""
+                SELECT r.trazado AS geom,
+                       jsonb_build_object('tipo', 'ruta', 'rutaId', r.id, 'patente', v.patente,
+                           'repartidor', u.nombre, 'distanciaMetros', round(ST_Length(r.trazado::geography)::numeric)) AS props
+                  FROM ruta r JOIN vehiculo v ON v.id = r.vehiculo_id
+                  JOIN repartidor d ON d.id = r.repartidor_id JOIN usuario u ON u.id = d.usuario_id
+                 WHERE r.id = ANY (string_to_array(?, ',')::int[])
+                UNION ALL
+                SELECT p.ubicacion_destino, jsonb_build_object('tipo', 'parada', 'rutaId', rp.ruta_id,
+                           'orden', rp.orden, 'codigo', p.codigo, 'direccion', p.direccion_destino)
+                  FROM ruta_paquete rp JOIN paquete p ON p.id = rp.paquete_id
+                 WHERE rp.ruta_id = ANY (string_to_array(?, ',')::int[])""");
+        String json = jdbcTemplate.queryForObject(features, String.class, lista, lista);
+        return "{\"sinAsignar\":" + sinAsignar + "," + json.substring(1);
+    }
+
+    /**
+     * F4: last vehicle position (or the center), pending stops with their distance in meters and the remaining
+     * route as a LineString. Stops follow the planned order.
+     */
+    public String seguimiento(int rutaId) {
+        return jdbcTemplate.queryForObject("""
+                WITH origen AS (
+                    SELECT coalesce((SELECT pv.ubicacion FROM posicion_vehiculo pv
+                                      WHERE pv.vehiculo_id = r.vehiculo_id AND pv.registrada_at >= r.fecha
+                                      ORDER BY pv.registrada_at DESC LIMIT 1), c.ubicacion) AS geom
+                      FROM ruta r JOIN centro_distribucion c ON c.id = r.centro_id WHERE r.id = ?
+                ), parada AS (
+                    SELECT p.ubicacion_destino AS geom, p.id, p.codigo, p.direccion_destino,
+                           row_number() OVER (ORDER BY rp.orden NULLS LAST, p.id) AS n
+                      FROM ruta_paquete rp JOIN paquete p ON p.id = rp.paquete_id
+                     WHERE rp.ruta_id = ? AND rp.resultado = 'Pendiente' AND p.ubicacion_destino IS NOT NULL
+                ), linea AS (
+                    SELECT ST_MakeLine(geom ORDER BY n) AS geom, count(*) AS puntos
+                      FROM (SELECT geom, 0 AS n FROM origen UNION ALL SELECT geom, n FROM parada) t
+                ), restante AS (
+                    SELECT CASE WHEN puntos > 1 THEN geom END AS geom,
+                           coalesce(CASE WHEN puntos > 1 THEN round(ST_Length(geom::geography)::numeric) END, 0) AS metros
+                      FROM linea
+                ), feature AS (
+                    SELECT 0 AS k, geom, jsonb_build_object('tipo', 'vehiculo') AS props FROM origen
+                    UNION ALL
+                    SELECT 1, geom, jsonb_build_object('tipo', 'restante', 'distanciaMetros', metros) FROM restante
+                    UNION ALL
+                    SELECT 1 + parada.n, parada.geom, jsonb_build_object('tipo', 'parada', 'orden', parada.n,
+                               'paqueteId', parada.id, 'codigo', parada.codigo, 'direccion', parada.direccion_destino,
+                               'distanciaMetros', round(ST_Distance(parada.geom::geography, origen.geom::geography)::numeric))
+                      FROM parada, origen
+                )
+                SELECT json_build_object('type', 'FeatureCollection',
+                           'distanciaRestanteMetros', (SELECT metros FROM restante),
+                           'features', coalesce(json_agg(json_build_object('type', 'Feature',
+                               'geometry', ST_AsGeoJSON(geom, 6)::json, 'properties', props) ORDER BY k), '[]'::json))::text
+                  FROM feature WHERE geom IS NOT NULL""", String.class, rutaId, rutaId);
+    }
 }

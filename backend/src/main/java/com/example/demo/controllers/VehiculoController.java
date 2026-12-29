@@ -1,5 +1,10 @@
 package com.example.demo.controllers;
 
+import jakarta.validation.Valid;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import com.example.demo.dto.Dtos.PosicionRequest;
+import com.example.demo.config.AuthUser;
 import com.example.demo.dto.Pagina;
 import com.example.demo.entities.VehiculoEntity;
 import com.example.demo.services.VehiculoService;
@@ -54,5 +59,14 @@ public class VehiculoController {
     public ResponseEntity<Void> deleteVehiculo(@PathVariable Integer id) {
         vehiculoService.deleteVehiculo(id);
         return ResponseEntity.noContent().build();
+    }
+
+    /** F4: GPS report of the courier; only for a vehicle with a pending route of his own. */
+    @PostMapping("/{id}/posicion")
+    @PreAuthorize("hasRole('REPARTIDOR')")
+    public ResponseEntity<Void> posicion(@PathVariable Integer id, @Valid @RequestBody PosicionRequest req,
+                                         @AuthenticationPrincipal Jwt jwt) {
+        vehiculoService.registrarPosicion(id, req.ubicacion(), AuthUser.from(jwt));
+        return ResponseEntity.status(HttpStatus.CREATED).build();
     }
 }
