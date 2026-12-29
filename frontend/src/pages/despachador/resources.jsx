@@ -180,7 +180,7 @@ const rutaPaqueteConfig = {
   ],
   describe: (r) => `la asignación del paquete ${r.paqueteId} a la ruta ${r.rutaId}`,
   deleteNote: 'Al quitar un paquete pendiente de una ruta, vuelve al estado «En centro».',
-  formNote: 'Solo puedes marcar el resultado como Entregado o Fallido; una asignación resuelta no se reabre. Marcarla Fallida cuenta como intento fallido.',
+  formNote: 'Solo puedes marcar el resultado como Fallido (la entrega la registra el repartidor con su GPS); una asignación resuelta no se reabre. Marcarla Fallida cuenta como intento fallido.',
   lookups: ['rutas', 'paquetes'],
   canEdit: (r) => r.resultado === 'Pendiente',
   canDelete: (r) => r.resultado === 'Pendiente',
@@ -206,7 +206,7 @@ const rutaPaqueteConfig = {
         return (ctx.lookups.paquetes ?? []).filter((o) => ELEGIBLES.includes(o.raw.estado) && (!ruta || o.raw.centroDistId === ruta.centroDistId));
       },
     },
-    { name: 'resultado', label: 'Resultado', type: 'select', required: true, modes: ['edit'], wide: true, options: [{ value: 'Entregado', label: 'Entregado' }, { value: 'Fallido', label: 'Fallido' }] },
+    { name: 'resultado', label: 'Resultado', type: 'select', required: true, modes: ['edit'], wide: true, options: [{ value: 'Fallido', label: 'Fallido' }] },
   ],
 };
 
@@ -256,7 +256,9 @@ const paquetesConfig = {
   lookups: ['usuarios', 'clientes', 'centros'],
   api: {
     page: (q, s) => paquetes.pagePaquetes(q, s),
-    create: (b) => paquetes.createPaquete(b),
+    create: ({ latitud, longitud, ...b }) => paquetes.createPaquete({
+      ...b, ubicacionDestino: { type: 'Point', coordinates: [Number(longitud), Number(latitud)] },
+    }),
     update: (row, b) => paquetes.updatePaquete(row.paqueteId, b),
     remove: (row) => paquetes.deletePaquete(row.paqueteId),
   },
@@ -272,7 +274,9 @@ const paquetesConfig = {
   ],
   fields: [
     { name: 'usuarioClienteId', label: 'Cliente', type: 'select', required: true, numeric: true, lookup: 'clientes', wide: true },
-    { name: 'centroDistId', label: 'Centro de distribución', type: 'select', required: true, numeric: true, lookup: 'centros', wide: true },
+    { name: 'centroDistId', label: 'Centro de distribución', type: 'select', required: true, numeric: true, lookup: 'centros', wide: true, modes: ['edit'] },
+    { name: 'latitud', label: 'Latitud del destino (ej. -33.45)', type: 'text', required: true, max: 20, modes: ['create'] },
+    { name: 'longitud', label: 'Longitud del destino (ej. -70.65)', type: 'text', required: true, max: 20, modes: ['create'] },
     { name: 'peso', label: 'Peso (kg)', noun: 'el peso en kilos', type: 'decimal' },
     { name: 'volumen', label: 'Volumen (m³)', noun: 'el volumen en metros cúbicos', type: 'decimal' },
     { name: 'direccionDestino', label: 'Dirección de destino', type: 'text', required: true, max: 255, wide: true },
