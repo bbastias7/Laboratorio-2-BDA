@@ -4,6 +4,7 @@ export * as auditoria from './auditoria.js';
 export * as centros from './centros.js';
 export * as entregas from './entregas.js';
 export * as eventos from './eventos.js';
+export * as mapa from './mapa.js';
 export * as paquetes from './paquetes.js';
 export * as reportes from './reportes.js';
 export * as repartidores from './repartidores.js';

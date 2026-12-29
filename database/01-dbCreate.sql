@@ -1,4 +1,8 @@
 -- Esquema del grupo 5. Ejecutar en una base vacía; no elimina datos existentes.
+-- Lab 2: requiere PostGIS. Todas las geometrías usan SRID 4326 (lng, lat); metros con ::geography.
+-- Idempotente: las imágenes postgis/* ya crean la extensión al inicializar la base.
+CREATE EXTENSION IF NOT EXISTS postgis;
+
 CREATE TABLE usuario (
     id SERIAL PRIMARY KEY,
     nombre VARCHAR(64) NOT NULL,
@@ -12,7 +16,10 @@ CREATE TABLE centro_distribucion (
     id SERIAL PRIMARY KEY,
     nombre VARCHAR(64) NOT NULL,
     direccion VARCHAR(128) NOT NULL,
-    ciudad VARCHAR(64) NOT NULL
+    ciudad VARCHAR(64) NOT NULL,
+    -- Nullable: el CRUD de Lab 1 crea centros sin ubicación; el seed los completa.
+    ubicacion geometry(Point, 4326),
+    cobertura geometry(MultiPolygon, 4326)
 );
 
 
@@ -51,6 +58,9 @@ CREATE TABLE paquete (
     entregado_at TIMESTAMP,
     cliente_id INT NOT NULL,
     centro_id INT NOT NULL, -- centro de origen del paquete
+    -- Nullable: Lab 1 crea paquetes sin coordenadas y el retorno a origen se crea en un procedimiento.
+    ubicacion_destino geometry(Point, 4326),
+    ubicacion_entrega geometry(Point, 4326), -- punto real de entrega (nullable)
     paquete_origen_id INT,
     CONSTRAINT ck_paquete_peso CHECK (peso > 0),
     CONSTRAINT ck_paquete_volumen CHECK (volumen > 0),
@@ -68,6 +78,7 @@ CREATE TABLE ruta (
     repartidor_id INT NOT NULL,
     vehiculo_id INT NOT NULL,
     fecha TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    trazado geometry(LineString, 4326), -- recorrido real o planificado (nullable)
     CONSTRAINT fk_ruta_centro FOREIGN KEY (centro_id) REFERENCES centro_distribucion(id),
     CONSTRAINT fk_ruta_repartidor FOREIGN KEY (repartidor_id) REFERENCES repartidor(id),
     CONSTRAINT fk_ruta_vehiculo FOREIGN KEY (vehiculo_id) REFERENCES vehiculo(id)
@@ -114,6 +125,33 @@ CREATE TABLE ruta_paquete (
 CREATE UNIQUE INDEX uq_ruta_paquete_pendiente
     ON ruta_paquete (paquete_id)
     WHERE resultado = 'Pendiente';
+
+-- Lab 2: tablas espaciales.
+-- Polígonos oficiales de la BCN, cargados en 06-comunas.sql.
+CREATE TABLE comuna (
+    id SERIAL PRIMARY KEY,
+    nombre VARCHAR(64) NOT NULL UNIQUE,
+    geom geometry(MultiPolygon, 4326) NOT NULL
+);
+
+-- Historial de posiciones GPS de los vehículos.
+CREATE TABLE posicion_vehiculo (
+    id BIGSERIAL PRIMARY KEY,
+    vehiculo_id INT NOT NULL,
+    ubicacion geometry(Point, 4326) NOT NULL,
+    registrada_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT fk_posicion_vehiculo FOREIGN KEY (vehiculo_id) REFERENCES vehiculo(id)
+);
+CREATE INDEX idx_posicion_vehiculo_reciente ON posicion_vehiculo(vehiculo_id, registrada_at DESC);
+
+-- Un índice GIST por cada columna espacial.
+CREATE INDEX idx_centro_distribucion_ubicacion_gist ON centro_distribucion USING GIST (ubicacion);
+CREATE INDEX idx_centro_distribucion_cobertura_gist ON centro_distribucion USING GIST (cobertura);
+CREATE INDEX idx_paquete_ubicacion_destino_gist ON paquete USING GIST (ubicacion_destino);
+CREATE INDEX idx_paquete_ubicacion_entrega_gist ON paquete USING GIST (ubicacion_entrega);
+CREATE INDEX idx_ruta_trazado_gist ON ruta USING GIST (trazado);
+CREATE INDEX idx_comuna_geom_gist ON comuna USING GIST (geom);
+CREATE INDEX idx_posicion_vehiculo_ubicacion_gist ON posicion_vehiculo USING GIST (ubicacion);
 
 CREATE INDEX idx_paquete_estado ON paquete(estado);
 -- El rastreo busca solo por igualdad (codigo = ?), por lo que un índice HASH es suficiente.

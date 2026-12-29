@@ -136,7 +136,9 @@ BEGIN
  IF centro_rep IS DISTINCT FROM NEW.centro_id OR centro_veh IS DISTINCT FROM NEW.centro_id THEN
   RAISE EXCEPTION 'Vehículo y repartidor deben pertenecer al centro de la ruta' USING ERRCODE='23514';
  END IF;
- IF TG_OP='UPDATE' AND NEW IS DISTINCT FROM OLD AND EXISTS(SELECT 1 FROM ruta_paquete WHERE ruta_id=OLD.id) THEN
+ -- Solo las columnas de negocio quedan congeladas: trazado (Lab 2) puede completarse después.
+ IF TG_OP='UPDATE' AND (NEW.centro_id,NEW.repartidor_id,NEW.vehiculo_id,NEW.fecha)
+    IS DISTINCT FROM (OLD.centro_id,OLD.repartidor_id,OLD.vehiculo_id,OLD.fecha) AND EXISTS(SELECT 1 FROM ruta_paquete WHERE ruta_id=OLD.id) THEN
   RAISE EXCEPTION 'No se puede alterar una ruta con asignaciones' USING ERRCODE='23514';
  END IF;
  RETURN NEW;

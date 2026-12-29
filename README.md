@@ -15,14 +15,15 @@ Frontend React (Vite, :5173) / curl
 +----------------------+------------------------+
                        | JDBC
                        v
-              PostgreSQL (logistica_g5)
-   tablas, procedimientos, triggers, vista materializada
+        PostgreSQL + PostGIS (logistica_g5)
+   tablas, procedimientos, triggers, vista materializada,
+   columnas geoespaciales con índices GIST
 ```
 
-- Frontend: React 18 + Vite + React Router, `keycloak-js` (flujo de código con PKCE, cliente `logistica-web`) y GSAP para la animación del seguimiento. Un solo diseño responsive con modo claro y oscuro para los tres roles.
+- Frontend: React 18 + Vite + React Router, `keycloak-js` (flujo de código con PKCE, cliente `logistica-web`) y GSAP para la animación del seguimiento y Leaflet 1.9 con react-leaflet 4 para los mapas (teselas de OpenStreetMap, requieren Internet). Un solo diseño responsive con modo claro y oscuro para los tres roles.
 - Backend: Spring Boot 4.1.1, Java 21, Spring JDBC (`JdbcTemplate`), Bean Validation, Lombok.
 - Seguridad: Spring Security como Resource Server OAuth2. Valida los JWT de Keycloak (firma por JWKS, `issuer` y audiencia `logistica-api`). El `sub` del token se vincula a `usuario.keycloak_id` y el rol del token debe coincidir con el rol del perfil local.
-- Base de datos: PostgreSQL.
+- Base de datos: PostgreSQL 16 con PostGIS 3.4 (imagen `imresamu/postgis:16-3.4`, ver paso 2).
 - Identidad: Keycloak (realm `logistica-g5`).
 
 Estructura del repositorio:
@@ -30,8 +31,9 @@ Estructura del repositorio:
 | Ruta | Contenido |
 |---|---|
 | `backend/` | Código fuente Spring Boot, `mvnw`, `pom.xml` y `tests/` (pruebas de reglas e integración) |
-| `database/` | Scripts SQL por etapas (`01` esquema, `02` vista materializada, `03` procedimientos, `04` triggers, `05` datos iniciales) |
-| `createDatabase.sql` | Instalación completa: equivale a `database/01` a `05` en una sola transacción |
+| `database/` | Scripts SQL por etapas (`01` esquema con PostGIS, `02` vista materializada, `03` procedimientos, `04` triggers, `05` datos iniciales, `06` comunas) y `dump-demo.sql` |
+| `createDatabase.sql` | Instalación completa: equivale a `database/01` a `06` en una sola transacción |
+| `docker-compose.yml` | PostgreSQL con PostGIS y Keycloak con el realm importado |
 | `frontend/` | Aplicación web React + Vite (`src/`, `design/` con el sistema de diseño, `tokens/`, `.env.example`) |
 | `keycloak/` | Export del realm (`logistica-g5-realm.json`) y script para Windows (`start-keycloak.ps1`) |
 
@@ -42,14 +44,12 @@ La API permite el origen del frontend mediante la variable `CORS_ORIGINS` (por d
 | Herramienta | Versión | Uso |
 |---|---|---|
 | JDK | 21 o superior | Compilar y ejecutar el backend (Maven se descarga con `mvnw`) |
-| PostgreSQL | 14 o superior (verificado con 16) | Base de datos. Los procedimientos usan parámetros `INOUT` con valor por defecto |
-| Docker | Cualquier versión reciente | Keycloak y, opcionalmente, PostgreSQL |
-| `psql` | Cliente de PostgreSQL | Cargar el script (no es necesario si PostgreSQL corre en Docker; ver paso 3) |
+| Docker con Compose v2 (`docker compose`) | Cualquier versión reciente | PostgreSQL con PostGIS y Keycloak (no se necesita instalar PostgreSQL ni `psql`: vienen en el contenedor) |
 | `curl` | Cualquiera | Verificación rápida |
 | Node.js | 18, 20 o 22 y superiores (el campo `engines` de Vite 6 exige `^18 || ^20 || >=22`); verificado con 25 | Ejecutar y compilar el frontend (incluye `npm`) |
 | Python 3 | 3.8 o superior | Solo para las pruebas `backend/tests/verify_api.py` y `concurrencia.py` |
 
-Puertos usados por defecto: PostgreSQL 5432, backend 8080, Keycloak 8081, frontend 5173.
+Puertos usados por defecto: PostgreSQL 5432, backend 8080, Keycloak 8081, frontend 5173 (los dos primeros del contenedor se pueden cambiar con `DB_PORT` y `KC_PORT`, paso 2).
 
 ## Manual de instalación y despliegue
 
@@ -60,164 +60,119 @@ git clone https://github.com/bbastias7/Laboratorio-1-BDA.git
 cd Laboratorio-1-BDA
 ```
 
-### 2. Crear la base de datos y el usuario
+### 2. Levantar PostgreSQL con PostGIS y Keycloak
 
-Opción A: PostgreSQL instalado localmente.
-
-```bash
-psql -U postgres -c "CREATE ROLE logistica LOGIN PASSWORD 'logistica';"
-psql -U postgres -c "CREATE DATABASE logistica_g5 OWNER logistica;"
-```
-
-Opción B: PostgreSQL en Docker (crea el usuario y la base automáticamente).
+Desde la raíz del repositorio (el mismo comando en bash y en PowerShell):
 
 ```bash
-docker run -d --name logistica-pg \
-  -e POSTGRES_USER=logistica -e POSTGRES_PASSWORD=logistica -e POSTGRES_DB=logistica_g5 \
-  -p 5432:5432 postgres:16-alpine
+docker compose up -d
 ```
 
-En PowerShell la continuación de línea es el acento grave (`` ` ``), no `\`:
+`docker-compose.yml` define dos servicios:
 
-```powershell
-docker run -d --name logistica-pg `
-  -e POSTGRES_USER=logistica -e POSTGRES_PASSWORD=logistica -e POSTGRES_DB=logistica_g5 `
-  -p 5432:5432 postgres:16-alpine
-```
+| Servicio | Imagen | Puerto del anfitrión | Contenido |
+|---|---|---|---|
+| `db` | `imresamu/postgis:16-3.4` | 5432 | PostgreSQL 16 con PostGIS 3.4, base `logistica_g5`, usuario y contraseña `logistica` |
+| `keycloak` | `quay.io/keycloak/keycloak:26.4` | 8081 | Keycloak en modo desarrollo con el realm `logistica-g5` importado desde `keycloak/logistica-g5-realm.json` |
 
-Si el puerto 5432 está ocupado, cambie el puerto del anfitrión (por ejemplo `-p 5433:5432`) y defina `DB_PORT=5433` en el paso 5.
+Se usa `imresamu/postgis` y no `postgis/postgis` porque esta última solo publica imágenes `amd64`; la primera es multiarquitectura (`amd64` y `arm64`) y funciona igual en Apple Silicon, Windows y Linux. Ambas incluyen la misma extensión PostGIS.
 
-### 3. Cargar el esquema y los datos iniciales
-
-Ejecute el script completo sobre la base vacía, desde la raíz del repositorio:
+**Carga automática de la base.** Al iniciar con un volumen vacío, PostgreSQL ejecuta `createDatabase.sql` (montado en `docker-entrypoint-initdb.d`) con `ON_ERROR_STOP=1`: instala la extensión `postgis`, crea las tablas, la vista materializada, los procedimientos y los triggers, y carga los datos de demostración (5 perfiles de usuario, 3 centros de distribución con su cobertura, 2 repartidores, 1 vehículo, 23 paquetes con destino georreferenciado y 35 comunas). **Este script se ejecuta solo la primera vez**: si cambia los scripts SQL o quiere volver al estado inicial, elimine también el volumen y vuelva a levantar:
 
 ```bash
-PGPASSWORD=logistica psql -h localhost -p 5432 -U logistica -d logistica_g5 \
-  -v ON_ERROR_STOP=1 -f createDatabase.sql
+docker compose down -v
+docker compose up -d
 ```
 
-En PowerShell:
+(`-v` borra los datos de la base; `docker compose down` sin `-v` los conserva.)
 
-```powershell
-$env:PGPASSWORD='logistica'
-psql -h localhost -p 5432 -U logistica -d logistica_g5 -v ON_ERROR_STOP=1 -f createDatabase.sql
-```
-
-La última línea de la salida debe ser `COMMIT`. Los avisos `NOTICE ... does not exist, skipping` son normales.
-
-Si no tiene `psql` y usó la opción B:
+**Esperar a que esté listo.** El servicio `db` queda `healthy` cuando terminó la carga. Compruébelo con:
 
 ```bash
-docker exec -i logistica-pg psql -U logistica -d logistica_g5 -v ON_ERROR_STOP=1 < createDatabase.sql
+docker compose ps
 ```
 
-En PowerShell el operador `<` no existe; copie el script al contenedor y ejecútelo ahí (funciona en cualquier terminal):
-
-```powershell
-docker cp createDatabase.sql logistica-pg:/tmp/createDatabase.sql
-docker exec logistica-pg psql -U logistica -d logistica_g5 -v ON_ERROR_STOP=1 -f /tmp/createDatabase.sql
-```
-
-El script crea las tablas, la vista materializada, los procedimientos y los triggers, y carga datos de demostración: 5 perfiles de usuario, 2 centros de distribución, 2 repartidores, 1 vehículo y paquetes de ejemplo. Debe usarse una sola vez sobre una base vacía. Para reinstalar, elimine y vuelva a crear la base.
-
-### Alternativa: restaurar el dump de demostración
-
-`database/dump-demo.sql` es un dump completo generado con `pg_dump` de PostgreSQL 16: incluye esquema, procedimientos, triggers, vista materializada, secuencias y datos de prueba. Se generó en una base nueva a partir de `createDatabase.sql`, sin datos de las pruebas de integración ni cuentas reales.
-
-Después de crear una **base vacía** en el paso 2, puede restaurar este dump **en lugar del paso 3**. No ejecute ambos sobre la misma base ni lo use sobre una base con datos que quiera conservar.
-
-```bash
-PGPASSWORD=logistica psql -X -h localhost -p 5432 -U logistica -d logistica_g5 \
-  -v ON_ERROR_STOP=1 -f database/dump-demo.sql
-```
-
-Con el contenedor del paso 2:
-
-```bash
-docker exec -i logistica-pg psql -X -U logistica -d logistica_g5 \
-  -v ON_ERROR_STOP=1 < database/dump-demo.sql
-```
-
-El dump no crea roles ni la base y no incluye contraseñas de PostgreSQL ni el realm de Keycloak. Continúe con el paso 4 para importar `keycloak/logistica-g5-realm.json`, que contiene las cuentas de demostración correspondientes. Utilice un cliente `psql` 16 actualizado o posterior para restaurarlo.
-
-Comprobación de la restauración:
-
-```sql
-SELECT count(*) FROM usuario;              -- 5
-SELECT count(*) FROM centro_distribucion;  -- 2
-SELECT count(*) FROM paquete;              -- 5
-```
-
-### 4. Iniciar Keycloak
-
-Con Docker (Windows, macOS y Linux). Ejecute el comando desde la raíz del repositorio:
-
-```bash
-docker run -d --name logistica-kc -p 8081:8080 \
-  -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
-  -e KC_HOSTNAME=http://localhost:8081 \
-  -v "$(pwd)/keycloak/logistica-g5-realm.json:/opt/keycloak/data/import/logistica-g5-realm.json:ro" \
-  quay.io/keycloak/keycloak:26.4 start-dev --import-realm
-```
-
-En PowerShell (Windows) use esta versión: la continuación de línea es el acento grave (`` ` ``) y la ruta actual es `${PWD}`. Si copia el comando con `\`, Docker responde `invalid reference format`.
-
-```powershell
-docker run -d --name logistica-kc -p 8081:8080 `
-  -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin `
-  -e KC_HOSTNAME=http://localhost:8081 `
-  -v "${PWD}/keycloak/logistica-g5-realm.json:/opt/keycloak/data/import/logistica-g5-realm.json:ro" `
-  quay.io/keycloak/keycloak:26.4 start-dev --import-realm
-```
-
-Espere a que el contenedor termine de iniciar (unos 15 a 30 segundos). Este comando termina cuando Keycloak está listo:
-
-```bash
-until docker logs logistica-kc 2>&1 | grep -q "started in"; do sleep 2; done
-```
-
-En PowerShell:
-
-```powershell
-while (-not (docker logs logistica-kc 2>&1 | Select-String -Quiet "started in")) { Start-Sleep 2 }
-```
-
-Compruebe el realm (en PowerShell escriba `curl.exe`, porque `curl` es un alias de `Invoke-WebRequest`):
+Debe mostrar `db` en `Up ... (healthy)` y `keycloak` en `Up`. Keycloak tarda entre 15 y 30 segundos más. Compruebe el realm (en PowerShell escriba `curl.exe`, porque `curl` es un alias de `Invoke-WebRequest`):
 
 ```bash
 curl -s http://localhost:8081/realms/logistica-g5/.well-known/openid-configuration
 ```
 
-Debe responder un JSON con `"issuer":"http://localhost:8081/realms/logistica-g5"`. Si responde `{"error":"invalid_request","error_description":"HTTPS required"}`, aplique el paso de solución de problemas siguiente.
+Debe responder un JSON con `"issuer":"http://localhost:8081/realms/logistica-g5"`. Si la carga de la base falló, `docker compose logs db` muestra el error SQL.
 
-**Solución de problemas: "HTTPS required".** El realm exige HTTPS salvo para solicitudes que Keycloak reconoce como locales o de red privada. En Docker Desktop (macOS y Windows) las solicitudes desde el anfitrión pueden llegar con una IP no reconocida y recibir 403. Solo para desarrollo local, desactive esa exigencia en el realm ya importado (no modifica el archivo JSON):
+**Puertos ocupados.** Si el 5432 o el 8081 están en uso, cambie el puerto del anfitrión con las variables `DB_PORT` y `KC_PORT`. La sintaxis de variables difiere según el terminal:
 
 ```bash
-docker exec logistica-kc /opt/keycloak/bin/kcadm.sh config credentials \
-  --server http://localhost:8080 --realm master --user admin --password admin
-docker exec logistica-kc /opt/keycloak/bin/kcadm.sh update realms/logistica-g5 -s sslRequired=NONE
+DB_PORT=55432 KC_PORT=8082 docker compose up -d
 ```
-
-En PowerShell, el primer comando en una sola línea:
 
 ```powershell
-docker exec logistica-kc /opt/keycloak/bin/kcadm.sh config credentials --server http://localhost:8080 --realm master --user admin --password admin
-docker exec logistica-kc /opt/keycloak/bin/kcadm.sh update realms/logistica-g5 -s sslRequired=NONE
+$env:DB_PORT='55432'; $env:KC_PORT='8082'; docker compose up -d
 ```
 
-Esta configuración se guarda en el contenedor; si lo elimina y lo vuelve a crear, repita el paso. En la verificación de este manual (Docker Desktop en macOS) el paso fue necesario.
+Después defina `DB_PORT=55432` para el backend (paso 5) y use `KC_PORT` también en `KEYCLOAK_ISSUER`, `KEYCLOAK_BASE_URL` y las variables `VITE_*` del frontend: el `issuer` del token debe coincidir exactamente con `KEYCLOAK_ISSUER`, y `KC_HOSTNAME` ya se fija con `KC_PORT`. Si usa los mismos valores en cada comando de `docker compose`, no se recrean los contenedores.
 
-**Si ya había importado el realm antes de esta versión**, debe recrear el contenedor para que Keycloak importe el nuevo cliente `logistica-admin` (el registro de clientes y la gestión de usuarios del personal lo necesitan; la gestión de usuarios usa además el ajuste `editUsernameAllowed: true` del realm, para poder cambiar el correo de una cuenta). Keycloak importa el realm solo la primera vez, por lo que basta con eliminar el contenedor y repetir este paso 4 (la base de datos PostgreSQL no se toca):
+### 3. Verificar la base de datos
+
+**Conectarse y ejecutar SQL.** El cliente `psql` viene dentro del contenedor, así que no necesita instalarlo:
 
 ```bash
-docker rm -f logistica-kc
+docker compose exec db psql -U logistica -d logistica_g5
 ```
 
-En PowerShell el comando es el mismo (`docker rm -f logistica-kc`). Después ejecute de nuevo el `docker run` de arriba y, si lo necesitó, el paso de solución de problemas «HTTPS required».
+Para ejecutar un archivo de este repositorio, cópielo al contenedor y ejecútelo (funciona igual en bash y PowerShell; el operador `<` no existe en PowerShell). Las aserciones espaciales (extensión PostGIS, un índice GIST por cada columna geométrica, coordenadas dentro de Santiago, destinos dentro de la cobertura de su centro y de una comuna) deben terminar con `Pruebas espaciales aprobadas`:
 
-El `issuer` del token debe coincidir exactamente con `KEYCLOAK_ISSUER` del backend. Por eso se fija `KC_HOSTNAME` con el puerto publicado: si usa otro puerto de anfitrión, cambie ambos valores.
+```bash
+docker compose cp backend/tests/espacial.sql db:/tmp/espacial.sql
+docker compose exec -T db psql -U logistica -d logistica_g5 -v ON_ERROR_STOP=1 -f /tmp/espacial.sql
+```
 
-Alternativa en Windows sin Docker: `keycloak/start-keycloak.ps1` importa el realm y inicia Keycloak en el puerto 8081 desde una distribución local, que por defecto debe estar en `..\..\Herramientas\keycloak-26.6.1` relativo a la carpeta `keycloak/` (parámetro `-KeycloakHome` para otra ruta, `-Port` para otro puerto):
+Las pruebas de reglas de negocio (triggers de Lab 1) corren en transacciones que terminan en `ROLLBACK`, por lo que no dejan datos; deben imprimir tres mensajes `... aprobadas`:
+
+```bash
+docker compose cp backend/tests/reglas.sql db:/tmp/reglas.sql
+docker compose exec -T db psql -U logistica -d logistica_g5 -f /tmp/reglas.sql
+```
+
+`createDatabase.sql` solo debe ejecutarse sobre una base vacía, y ya lo hace el contenedor al iniciar.
+
+### Alternativa: restaurar el dump de demostración
+
+`database/dump-demo.sql` es un dump completo generado con `pg_dump` de PostgreSQL 16 sobre una base PostGIS nueva cargada con `createDatabase.sql`: incluye la extensión `postgis`, el esquema con columnas y índices espaciales, procedimientos, triggers, vista materializada, secuencias y los datos de demostración (incluidas las 35 comunas). No contiene datos de las pruebas de integración ni cuentas reales.
+
+**Requiere una base con PostGIS disponible** (por ejemplo, la imagen del paso 2) y un usuario que pueda ejecutar `CREATE EXTENSION postgis` (el usuario `logistica` del contenedor lo es). Restáurelo en una **base vacía distinta de la del paso 2**, que ya está cargada; no lo use sobre una base con datos que quiera conservar:
+
+```bash
+docker compose exec -T db psql -U logistica -d postgres -c "CREATE DATABASE logistica_demo OWNER logistica;"
+docker compose cp database/dump-demo.sql db:/tmp/dump-demo.sql
+docker compose exec -T db psql -X -U logistica -d logistica_demo -v ON_ERROR_STOP=1 -f /tmp/dump-demo.sql
+```
+
+Para usarla desde el backend, defina `DB_NAME=logistica_demo` (paso 5). El dump no crea roles ni la base, no incluye contraseñas de PostgreSQL ni el realm de Keycloak; este último se importa con el paso 2 (`keycloak/logistica-g5-realm.json`) y contiene las cuentas de demostración correspondientes. Para restaurar con un `psql` local en lugar del contenedor, use un cliente 16 o posterior.
+
+Comprobación de la restauración:
+
+```sql
+SELECT count(*) FROM usuario;              -- 5
+SELECT count(*) FROM centro_distribucion;  -- 3
+SELECT count(*) FROM paquete;              -- 23
+SELECT count(*) FROM comuna;               -- 35
+```
+
+### 4. Solución de problemas de Keycloak
+
+**«HTTPS required».** Si la comprobación del paso 2 responde `{"error":"invalid_request","error_description":"HTTPS required"}`, el realm exige HTTPS para solicitudes que Keycloak no reconoce como locales (puede ocurrir en Docker Desktop). Solo para desarrollo local, desactive esa exigencia en el realm ya importado (no modifica el archivo JSON):
+
+```bash
+docker compose exec keycloak /opt/keycloak/bin/kcadm.sh config credentials --server http://localhost:8080 --realm master --user admin --password admin
+docker compose exec keycloak /opt/keycloak/bin/kcadm.sh update realms/logistica-g5 -s sslRequired=NONE
+```
+
+(Los mismos dos comandos sirven en PowerShell.) El ajuste se guarda en el contenedor: si lo recrea, repítalo. En la verificación de este laboratorio (Docker Desktop en macOS) no fue necesario.
+
+**Si ya había importado una versión anterior del realm**, Keycloak no vuelve a importarlo: recree el contenedor con `docker compose rm -sf keycloak` y luego `docker compose up -d` (los datos de la base no se tocan). La consola de administración de Keycloak está en `http://localhost:8081` (usuario `admin`, contraseña `admin`, definidos en `docker-compose.yml`).
+
+Alternativa en Windows sin Docker para Keycloak: `keycloak/start-keycloak.ps1` importa el realm y lo inicia en el puerto 8081 desde una distribución local, que por defecto debe estar en `..\..\Herramientas\keycloak-26.6.1` relativo a la carpeta `keycloak/` (parámetro `-KeycloakHome` para otra ruta, `-Port` para otro puerto). La base de datos sigue levantándose con `docker compose up -d db`.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File keycloak/start-keycloak.ps1 -KeycloakHome C:\ruta\keycloak-26.6.1
@@ -295,7 +250,7 @@ Variables de `.env` (todas opcionales; los valores por defecto sirven para los p
 | `VITE_KEYCLOAK_REALM` | `logistica-g5` | Realm |
 | `VITE_KEYCLOAK_CLIENT` | `logistica-web` | Cliente público del realm para el frontend |
 
-Si cambió los puertos del backend o de Keycloak (por ejemplo `SERVER_PORT=58080`), ajuste `VITE_API_URL` y `VITE_KEYCLOAK_URL`; el `issuer` de Keycloak debe seguir coincidiendo con `KEYCLOAK_ISSUER` (paso 4). Las variables `VITE_*` se leen al iniciar `npm run dev` o `npm run build`: reinicie el comando después de cambiarlas.
+Si cambió los puertos del backend o de Keycloak (por ejemplo `SERVER_PORT=58080`), ajuste `VITE_API_URL` y `VITE_KEYCLOAK_URL`; el `issuer` de Keycloak debe seguir coincidiendo con `KEYCLOAK_ISSUER` (paso 2). Las variables `VITE_*` se leen al iniciar `npm run dev` o `npm run build`: reinicie el comando después de cambiarlas.
 
 Versión de producción (también en el puerto 5173):
 
@@ -352,7 +307,7 @@ Al abrir `http://localhost:5173` se ve la página de inicio con el campo de cód
 |---|---|
 | `cliente1@grupo5.cl`, `cliente2@grupo5.cl` | Ver sus envíos, crear un envío y copiar su código, cambiar la dirección de destino (bloqueado en estados finales) y rastrear sus propios paquetes |
 | `repartidor1@grupo5.cl`, `repartidor2@grupo5.cl` | Ver sus entregas agrupadas por ruta, marcar una entrega como realizada o registrar una entrega fallida (con motivo), y ver sus rutas |
-| `despachador@grupo5.cl` | Panel de operación, asignar una ruta con control de capacidad, mantenedores de usuarios, centros, vehículos, repartidores, rutas, asignaciones, eventos y paquetes, auditoría de solo lectura, y reportes de rendimiento con alertas bajo el umbral y refresco de la vista materializada |
+| `despachador@grupo5.cl` | Panel de operación, mapa de comunas, coberturas y centros («Mapa»), asignar una ruta con control de capacidad, mantenedores de usuarios, centros, vehículos, repartidores, rutas, asignaciones, eventos y paquetes, auditoría de solo lectura, y reportes de rendimiento con alertas bajo el umbral y refresco de la vista materializada |
 
 En los mantenedores del despachador cada tabla se pagina en el servidor (15 registros por página, con «Anterior», «Siguiente» y «Página X de Y») y ofrece los filtros del recurso: por ejemplo, rol y búsqueda por nombre o correo en usuarios; estado, centro y búsqueda por código o destino en paquetes; centro y repartidor en rutas. Los filtros y la búsqueda se aplican en la base de datos y el contador muestra el total filtrado.
 
@@ -370,7 +325,7 @@ Definidos en el realm y enlazados por `sub` a los perfiles creados por `createDa
 | `cliente1@grupo5.cl` | cliente |
 | `cliente2@grupo5.cl` | cliente |
 
-El realm define también los clientes `logistica-web` (público, flujo de código; para el frontend), `logistica-cli` (público, flujo de contraseña; para pruebas con `curl`), `logistica-api` (audiencia) y `logistica-admin` (confidencial, solo cuenta de servicio con `client_credentials`: el backend lo usa para crear, actualizar, cambiar de rol y eliminar usuarios (registro de clientes y gestión del personal); tiene únicamente los roles `manage-users` y `view-realm` de `realm-management`). El registro propio de Keycloak sigue desactivado (`registrationAllowed: false`): las cuentas se crean solo a través de `POST /api/auth/registro` (clientes) o `POST /api/usuarios` (despachador). Consola de administración de Keycloak: `http://localhost:8081` (usuario `admin`, contraseña `admin` definidos en el comando Docker).
+El realm define también los clientes `logistica-web` (público, flujo de código; para el frontend), `logistica-cli` (público, flujo de contraseña; para pruebas con `curl`), `logistica-api` (audiencia) y `logistica-admin` (confidencial, solo cuenta de servicio con `client_credentials`: el backend lo usa para crear, actualizar, cambiar de rol y eliminar usuarios (registro de clientes y gestión del personal); tiene únicamente los roles `manage-users` y `view-realm` de `realm-management`). El registro propio de Keycloak sigue desactivado (`registrationAllowed: false`): las cuentas se crean solo a través de `POST /api/auth/registro` (clientes) o `POST /api/usuarios` (despachador). Consola de administración de Keycloak: `http://localhost:8081` (usuario `admin`, contraseña `admin` definidos en `docker-compose.yml`).
 
 ## Roles y permisos (RBAC)
 
@@ -378,9 +333,32 @@ Los roles son roles de realm de Keycloak (`cliente`, `repartidor`, `despachador`
 
 | Rol | Permisos |
 |---|---|
-| `cliente` | Registrar paquetes propios, ver sus paquetes y su seguimiento, cambiar la dirección de destino de sus paquetes (si no están en estado final), consultar centros de distribución |
+| `cliente` | Registrar paquetes propios, ver sus paquetes y su seguimiento, cambiar la dirección de destino de sus paquetes (si no están en estado final), consultar centros de distribución y mapa |
 | `repartidor` | Ver sus rutas y entregas asignadas (`/api/entregas`), registrar entrega exitosa o fallida, consultar centros de distribución |
-| `despachador` | Administración completa: usuarios, repartidores, vehículos, centros, rutas, asignación de rutas, paquetes, eventos, auditoría y reportes |
+| `despachador` | Administración completa: mapa, usuarios, repartidores, vehículos, centros, rutas, asignación de rutas, paquetes, eventos, auditoría y reportes |
+
+## Datos geoespaciales
+
+La base usa PostGIS 3.4. Convenciones que deben respetar todas las consultas y endpoints:
+
+- **SRID 4326** (WGS 84, grados) en todas las columnas `geometry(<tipo>, 4326)`.
+- **Orden de coordenadas `[lng, lat]`** (x, y), tanto en SQL (`ST_MakePoint(lng, lat)`) como en GeoJSON. Leaflet usa `[lat, lng]`, pero su capa GeoJSON hace la conversión; solo hay que invertir a mano si se pasan coordenadas sueltas.
+- **Metros con `::geography`**: las distancias y áreas se calculan con `ST_Distance(a::geography, b::geography)` y `ST_Area(g::geography)`. Sobre `geometry` 4326 el resultado estaría en grados.
+- **Un índice GIST por cada columna geométrica** (verificado por `backend/tests/espacial.sql`).
+
+| Tabla.columna | Tipo | Notas |
+|---|---|---|
+| `centro_distribucion.ubicacion` | `Point` | Nula en centros creados desde el CRUD sin coordenadas |
+| `centro_distribucion.cobertura` | `MultiPolygon` | Zona atendida por el centro |
+| `paquete.ubicacion_destino` | `Point` | Destino georreferenciado |
+| `paquete.ubicacion_entrega` | `Point` | Lugar donde se registró la entrega |
+| `ruta.trazado` | `LineString` | Recorrido planificado o real |
+| `comuna(id, nombre, geom)` | `MultiPolygon` | 35 comunas del Gran Santiago |
+| `posicion_vehiculo(id, vehiculo_id, ubicacion, registrada_at)` | `Point` | Posiciones GPS de los vehículos |
+
+Entrada de un punto GeoJSON: `ST_SetSRID(ST_GeomFromGeoJSON(?), 4326)`; salida: `ST_AsGeoJSON(geom, 6)`. En el backend, `com.example.demo.geo.GeoJson` valida un `Point` recibido (tipo, dos coordenadas finitas, longitud entre -180 y 180, latitud entre -90 y 90; un error responde 400) y arma `FeatureCollection` en SQL (`GeoJson.featureCollection`).
+
+**Origen de las comunas** (`database/06-comunas.sql`): Biblioteca del Congreso Nacional de Chile (BCN), «División comunal» (`comunas_final`, shapefile). Se filtraron las comunas de la provincia de Santiago más Padre Hurtado, San Bernardo y Calera de Tango, se simplificaron los bordes a 10 m y se transformaron a EPSG:4326. Son datos **referenciales**, no límites oficiales para fines legales o catastrales. Las coordenadas de centros y paquetes del seed son datos de demostración.
 
 ## Documentación de la API
 
@@ -416,6 +394,8 @@ URL base: `http://localhost:8080/api`. Todas las rutas requieren el encabezado `
 | GET | `/reportes/rendimiento` | despachador | Rendimiento por centro y repartidor (vista materializada) |
 | GET | `/reportes/alertas?umbral=85` | despachador | Repartidores y centros bajo el umbral de entregas a tiempo (%) |
 | POST | `/reportes/refrescar` | despachador | Refresca la vista materializada |
+| GET | `/mapa/centros` | autenticado | GeoJSON `FeatureCollection` con un `Point` por centro y un `MultiPolygon` por cobertura |
+| GET | `/mapa/comunas` | autenticado | GeoJSON `FeatureCollection` con las comunas (`MultiPolygon`) |
 
 ### Paginación y filtros
 
@@ -573,6 +553,36 @@ curl -s "http://localhost:8080/api/reportes/alertas?umbral=85" -H "Authorization
 {"umbral":85,"repartidores":[{"centroId":1,"centroNombre":"CD Santiago G5","repartidorId":2,"repartidorNombre":"repartidor2","entregasTotales":2,"entregasATiempo":1,"intentosTotales":2,"paquetesAtendidos":2,"pctATiempo":50.00,"intentosPromedio":1.00},{"centroId":1,"centroNombre":"CD Santiago G5","repartidorId":1,"repartidorNombre":"repartidor1","entregasTotales":3,"entregasATiempo":2,"intentosTotales":4,"paquetesAtendidos":4,"pctATiempo":66.67,"intentosPromedio":1.00}],"centros":[{"centroId":1,"centroNombre":"CD Santiago G5","entregasTotales":5,"entregasATiempo":3,"pctATiempo":60.00,"intentosPromedio":1.00}]}
 ```
 
+**Mapa base** (cualquier rol autenticado). Devuelven GeoJSON (RFC 7946) con `Content-Type: application/geo+json` y coordenadas `[lng, lat]`. Sin token responden 401 `{"error":"No autenticado"}`. Los centros sin `ubicacion` o sin `cobertura` se omiten.
+
+```bash
+curl -s http://localhost:8080/api/mapa/centros -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{"type":"FeatureCollection","features":[
+  {"type":"Feature","geometry":{"type":"Point","coordinates":[-70.65,-33.445]},
+   "properties":{"id":1,"tipo":"centro","ciudad":"Santiago","nombre":"CD Santiago G5"}},
+  {"type":"Feature","geometry":{"type":"MultiPolygon","coordinates":[[[[-70.7,-33.44],[-70.69,-33.405],"..."]]]},
+   "properties":{"tipo":"cobertura","nombre":"CD Santiago G5","centroId":1}}
+]}
+```
+
+La respuesta real trae 6 features con los datos de demostración (3 centros y 3 coberturas), en la forma de los dos ejemplos anteriores.
+
+```bash
+curl -s http://localhost:8080/api/mapa/comunas -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{"type":"FeatureCollection","features":[
+  {"type":"Feature","geometry":{"type":"MultiPolygon","coordinates":[[[[-70.679454,-33.446017],[-70.679089,-33.448368],"..."]]]},
+   "properties":{"id":6,"nombre":"Estación Central"}}
+]}
+```
+
+La respuesta real trae 35 features ordenados por nombre. En PowerShell, `Invoke-RestMethod` ya devuelve el objeto: `(Invoke-RestMethod http://localhost:8080/api/mapa/centros -Headers @{ Authorization = "Bearer $token" }).features.Count`.
+
 ### Errores
 
 Todos los errores tienen la forma `{"error": "mensaje"}`.
@@ -604,20 +614,16 @@ Todos los errores tienen la forma `{"error": "mensaje"}`.
 
 ## Pruebas
 
-Pruebas unitarias del backend (no requieren base de datos ni Keycloak):
+Pruebas unitarias del backend, incluido el validador GeoJSON y el rechazo 401 de `/api/mapa/*` (no requieren base de datos ni Keycloak):
 
 ```bash
 cd backend
 ./mvnw test
 ```
 
-Pruebas de reglas de negocio en SQL. Se ejecutan en transacciones que terminan en `ROLLBACK`, por lo que no dejan datos; deben imprimir tres mensajes `... aprobadas`:
+Pruebas SQL (reglas de negocio de Lab 1 y aserciones espaciales de Lab 2): ver el paso 3. Son de solo lectura o terminan en `ROLLBACK`.
 
-```bash
-PGPASSWORD=logistica psql -h localhost -p 5432 -U logistica -d logistica_g5 -f backend/tests/reglas.sql
-```
-
-Pruebas de integración HTTP (`backend/tests/verify_api.py`). Usan Python 3 sin dependencias, tokens reales de Keycloak y crean datos: úselas solo con una base recién instalada con `createDatabase.sql`, con Keycloak y el backend en ejecución:
+Pruebas de integración HTTP (`backend/tests/verify_api.py`). Usan Python 3 sin dependencias, tokens reales de Keycloak y crean datos: úselas solo con una base recién instalada (`docker compose down -v && docker compose up -d`), con Keycloak y el backend en ejecución:
 
 ```bash
 cd backend/tests

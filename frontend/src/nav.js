@@ -24,6 +24,7 @@ export const ROLE_NAV = {
     { to: '/despachador/mantenedores', label: 'Mantenedores', icon: 'building' },
     { to: '/despachador/auditoria', label: 'Auditoría', icon: 'clock' },
     { to: '/despachador/reportes', label: 'Reportes', icon: 'chart' },
+    { to: '/despachador/mapa', label: 'Mapa', icon: 'pin' },
   ],
 };
 
