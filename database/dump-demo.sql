@@ -17,6 +17,48 @@ SET client_min_messages = warning;
 SET row_security = off;
 
 --
+-- Name: tiger; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA tiger;
+
+
+--
+-- Name: tiger_data; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA tiger_data;
+
+
+--
+-- Name: topology; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA topology;
+
+
+--
+-- Name: SCHEMA topology; Type: COMMENT; Schema: -; Owner: -
+--
+
+COMMENT ON SCHEMA topology IS 'PostGIS Topology schema';
+
+
+--
+-- Name: fuzzystrmatch; Type: EXTENSION; Schema: -; Owner: -
+--
+
+CREATE EXTENSION IF NOT EXISTS fuzzystrmatch WITH SCHEMA public;
+
+
+--
+-- Name: EXTENSION fuzzystrmatch; Type: COMMENT; Schema: -; Owner: -
+--
+
+COMMENT ON EXTENSION fuzzystrmatch IS 'determine similarities and distance between strings';
+
+
+--
 -- Name: postgis; Type: EXTENSION; Schema: -; Owner: -
 --
 
@@ -28,6 +70,34 @@ CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public;
 --
 
 COMMENT ON EXTENSION postgis IS 'PostGIS geometry and geography spatial types and functions';
+
+
+--
+-- Name: postgis_tiger_geocoder; Type: EXTENSION; Schema: -; Owner: -
+--
+
+CREATE EXTENSION IF NOT EXISTS postgis_tiger_geocoder WITH SCHEMA tiger;
+
+
+--
+-- Name: EXTENSION postgis_tiger_geocoder; Type: COMMENT; Schema: -; Owner: -
+--
+
+COMMENT ON EXTENSION postgis_tiger_geocoder IS 'PostGIS tiger geocoder and reverse geocoder';
+
+
+--
+-- Name: postgis_topology; Type: EXTENSION; Schema: -; Owner: -
+--
+
+CREATE EXTENSION IF NOT EXISTS postgis_topology WITH SCHEMA topology;
+
+
+--
+-- Name: EXTENSION postgis_topology; Type: COMMENT; Schema: -; Owner: -
+--
+
+COMMENT ON EXTENSION postgis_topology IS 'PostGIS topology spatial types and functions';
 
 
 --
@@ -211,6 +281,165 @@ $$;
 
 
 --
+-- Name: completar_destino_devolucion(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.completar_destino_devolucion() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.paquete_origen_id IS NOT NULL AND NEW.ubicacion_destino IS NULL THEN
+        SELECT ubicacion INTO NEW.ubicacion_destino FROM centro_distribucion WHERE id = NEW.centro_id;
+    END IF;
+    RETURN NEW;
+END $$;
+
+
+--
+-- Name: crear_envio(integer, numeric, numeric, character varying, public.geometry, timestamp without time zone, integer); Type: PROCEDURE; Schema: public; Owner: -
+--
+
+CREATE PROCEDURE public.crear_envio(IN p_cliente_id integer, IN p_peso numeric, IN p_volumen numeric, IN p_direccion character varying, IN p_destino public.geometry, IN p_fecha_compromiso timestamp without time zone, INOUT p_paquete_id integer DEFAULT NULL::integer)
+    LANGUAGE plpgsql
+    AS $$
+DECLARE v_centro INT;
+BEGIN
+    SELECT id INTO v_centro FROM centro_distribucion
+     WHERE ST_Contains(cobertura, p_destino)
+     ORDER BY ST_Distance(ubicacion::geography, p_destino::geography), id
+     LIMIT 1;
+    IF v_centro IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = 'P2001', MESSAGE = 'La dirección está fuera de las zonas de cobertura';
+    END IF;
+
+    INSERT INTO paquete (peso, volumen, direccion_destino, ubicacion_destino, fecha_compromiso, cliente_id, centro_id)
+    VALUES (p_peso, p_volumen, p_direccion, p_destino, p_fecha_compromiso, p_cliente_id, v_centro)
+    RETURNING id INTO p_paquete_id;
+    INSERT INTO evento_seguimiento (paquete_id, estado, descripcion)
+    VALUES (p_paquete_id, 'Registrado', 'Paquete registrado y centro asignado automáticamente');
+END $$;
+
+
+--
+-- Name: planificar_rutas(integer, integer[], integer); Type: PROCEDURE; Schema: public; Owner: -
+--
+
+CREATE PROCEDURE public.planificar_rutas(IN p_centro_id integer, INOUT p_rutas integer[], INOUT p_sin_asignar integer)
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    v_origen geometry;
+    v_vehiculos INT[];
+    v_repartidores INT[];
+    v_total INT;
+    v_k INT;
+    v_cupo INT;
+    v_paq RECORD;
+    v_zona RECORD;
+    v_destino_zona INT;
+    v_ids INT[];
+    v_puntos geometry[];
+    v_actual geometry;
+    v_ruta INT;
+BEGIN
+    -- Bloquear el centro serializa los despachos concurrentes.
+    SELECT ubicacion INTO v_origen FROM centro_distribucion WHERE id = p_centro_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'P2005', MESSAGE = 'Centro de distribución inexistente';
+    END IF;
+
+    SELECT array_agg(v.id ORDER BY v.capacidad_peso DESC, v.id) INTO v_vehiculos FROM vehiculo v
+     WHERE v.centro_id = p_centro_id AND NOT EXISTS (
+        SELECT 1 FROM ruta r JOIN ruta_paquete rp ON rp.ruta_id = r.id
+         WHERE r.vehiculo_id = v.id AND rp.resultado = 'Pendiente');
+    SELECT array_agg(d.id ORDER BY d.id) INTO v_repartidores FROM repartidor d
+     WHERE d.centro_id = p_centro_id AND NOT EXISTS (
+        SELECT 1 FROM ruta r JOIN ruta_paquete rp ON rp.ruta_id = r.id
+         WHERE r.repartidor_id = d.id AND rp.resultado = 'Pendiente');
+    IF v_vehiculos IS NULL OR v_repartidores IS NULL OR v_origen IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = 'P2006', MESSAGE = 'No hay vehículos o repartidores disponibles en el centro';
+    END IF;
+
+    CREATE TEMP TABLE _pendiente AS
+    SELECT p.id, p.peso, p.volumen, p.ubicacion_destino AS destino,
+           ST_Transform(p.ubicacion_destino, 32719) AS punto, NULL::INT AS zona
+      FROM paquete p
+     WHERE p.centro_id = p_centro_id AND p.estado IN ('Registrado', 'En centro', 'Reprogramado')
+       AND p.ubicacion_destino IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM ruta_paquete rp WHERE rp.paquete_id = p.id AND rp.resultado = 'Pendiente');
+    SELECT count(*) INTO v_total FROM _pendiente;
+    IF v_total = 0 THEN
+        RAISE EXCEPTION USING ERRCODE = 'P2007', MESSAGE = 'El centro no tiene paquetes pendientes por planificar';
+    END IF;
+    v_k := least(cardinality(v_vehiculos), cardinality(v_repartidores), v_total);
+    v_cupo := ceil(v_total::numeric / v_k);
+
+    -- Las zonas más pesadas reciben los vehículos más grandes.
+    CREATE TEMP TABLE _zona AS
+    WITH agrupado AS (
+        SELECT peso, punto, ST_ClusterKMeans(punto, v_k) OVER () AS grupo FROM _pendiente
+    ), centroide AS (
+        SELECT ST_Centroid(ST_Collect(punto)) AS centro, sum(peso) AS carga FROM agrupado GROUP BY grupo
+    ), numerada AS (
+        SELECT row_number() OVER (ORDER BY carga DESC)::INT AS numero, centro FROM centroide
+    )
+    SELECT n.numero, n.centro, v.id AS vehiculo_id, v_repartidores[n.numero] AS repartidor_id,
+           v.capacidad_peso AS peso_libre, v.capacidad_volumen AS volumen_libre, 0 AS paquetes
+      FROM numerada n JOIN vehiculo v ON v.id = v_vehiculos[n.numero];
+
+    -- Eligen primero los paquetes que más pierden si no quedan en su zona cercana.
+    FOR v_paq IN
+        SELECT p.id, p.peso, p.volumen, p.punto FROM _pendiente p
+         CROSS JOIN LATERAL (
+            SELECT max(d.m) - min(d.m) AS perdida
+              FROM (SELECT ST_Distance(p.punto, z.centro) AS m FROM _zona z ORDER BY 1 LIMIT 2) d) x
+         ORDER BY x.perdida DESC, p.id
+    LOOP
+        v_destino_zona := NULL;
+        SELECT numero INTO v_destino_zona FROM _zona
+         WHERE peso_libre >= v_paq.peso AND volumen_libre >= v_paq.volumen
+         ORDER BY (paquetes >= v_cupo), ST_Distance(centro, v_paq.punto), numero
+         LIMIT 1;
+        IF v_destino_zona IS NOT NULL THEN
+            UPDATE _pendiente SET zona = v_destino_zona WHERE id = v_paq.id;
+            UPDATE _zona SET peso_libre = peso_libre - v_paq.peso, volumen_libre = volumen_libre - v_paq.volumen,
+                             paquetes = paquetes + 1
+             WHERE numero = v_destino_zona;
+        END IF;
+    END LOOP;
+
+    p_rutas := ARRAY[]::INT[];
+    FOR v_zona IN SELECT * FROM _zona WHERE paquetes > 0 ORDER BY numero LOOP
+        v_ids := ARRAY[]::INT[];
+        v_actual := v_origen;
+        v_puntos := ARRAY[v_origen];
+        LOOP
+            SELECT id, destino INTO v_paq FROM _pendiente
+             WHERE zona = v_zona.numero AND NOT (id = ANY (v_ids))
+             ORDER BY ST_Distance(destino::geography, v_actual::geography), id
+             LIMIT 1;
+            EXIT WHEN NOT FOUND;
+            v_ids := v_ids || v_paq.id;
+            v_actual := v_paq.destino;
+            v_puntos := v_puntos || v_paq.destino;
+        END LOOP;
+
+        -- Reutiliza el procedimiento del Lab 1: capacidad, estados y eventos.
+        v_ruta := NULL;
+        CALL asignar_ruta(p_centro_id, v_zona.repartidor_id, v_zona.vehiculo_id, now()::timestamp, v_ids, v_ruta);
+        UPDATE ruta_paquete rp SET orden = o.n
+          FROM unnest(v_ids) WITH ORDINALITY AS o(paquete_id, n)
+         WHERE rp.ruta_id = v_ruta AND rp.paquete_id = o.paquete_id;
+        UPDATE ruta SET trazado = ST_MakeLine(v_puntos) WHERE id = v_ruta;
+        p_rutas := p_rutas || v_ruta;
+    END LOOP;
+
+    SELECT count(*) INTO p_sin_asignar FROM _pendiente WHERE zona IS NULL;
+    DROP TABLE _pendiente, _zona;
+END $$;
+
+
+--
 -- Name: proteger_asignacion(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -243,6 +472,22 @@ CREATE FUNCTION public.proteger_auditoria() RETURNS trigger
     AS $$
 BEGIN
     RAISE EXCEPTION 'La auditoría de direcciones es inmutable' USING ERRCODE='23514';
+END $$;
+
+
+--
+-- Name: proteger_destino_final(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.proteger_destino_final() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.estado IN ('Entregado', 'Devuelto a origen')
+       AND NEW.ubicacion_destino IS DISTINCT FROM OLD.ubicacion_destino THEN
+        RAISE EXCEPTION 'No se puede cambiar el destino de un paquete en estado final' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
 END $$;
 
 
@@ -342,21 +587,19 @@ END $$;
 
 
 --
--- Name: registrar_entrega_exitosa(integer, integer); Type: PROCEDURE; Schema: public; Owner: -
+-- Name: registrar_entrega_exitosa(integer, integer, public.geometry); Type: PROCEDURE; Schema: public; Owner: -
 --
 
-CREATE PROCEDURE public.registrar_entrega_exitosa(IN p_paquete_id integer, IN p_ruta_id integer)
+CREATE PROCEDURE public.registrar_entrega_exitosa(IN p_paquete_id integer, IN p_ruta_id integer, IN p_ubicacion public.geometry)
     LANGUAGE plpgsql
     AS $$
-DECLARE
-    v_resultado VARCHAR;
+DECLARE v_resultado VARCHAR;
 BEGIN
     PERFORM 1 FROM paquete WHERE id = p_paquete_id FOR UPDATE;
     SELECT resultado INTO v_resultado FROM ruta_paquete
      WHERE ruta_id = p_ruta_id AND paquete_id = p_paquete_id FOR UPDATE;
     IF NOT FOUND THEN
-        RAISE EXCEPTION 'Package % is not assigned to route %', p_paquete_id, p_ruta_id
-            USING ERRCODE = 'P0002';
+        RAISE EXCEPTION 'Package % is not assigned to route %', p_paquete_id, p_ruta_id USING ERRCODE = 'P0002';
     END IF;
     IF v_resultado <> 'Pendiente' THEN
         RAISE EXCEPTION 'Assignment of package % on route % is already %',
@@ -365,11 +608,11 @@ BEGIN
 
     UPDATE ruta_paquete SET resultado = 'Entregado', fecha_resultado = now()
      WHERE ruta_id = p_ruta_id AND paquete_id = p_paquete_id;
-    UPDATE paquete SET estado = 'Entregado', entregado_at = now() WHERE id = p_paquete_id;
+    UPDATE paquete SET estado = 'Entregado', entregado_at = now(), ubicacion_entrega = p_ubicacion
+     WHERE id = p_paquete_id;
     INSERT INTO evento_seguimiento (paquete_id, estado, descripcion, fecha)
     VALUES (p_paquete_id, 'Entregado', 'Entregado al destinatario', clock_timestamp());
-END;
-$$;
+END $$;
 
 
 --
@@ -433,6 +676,30 @@ BEGIN
     END IF;
 END;
 $$;
+
+
+--
+-- Name: validar_entrega_gps(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.validar_entrega_gps() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE v_metros NUMERIC;
+BEGIN
+    IF NEW.ubicacion_entrega IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = 'P2002', MESSAGE = 'La entrega requiere la ubicación GPS';
+    END IF;
+    IF NEW.ubicacion_destino IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = 'P2003', MESSAGE = 'El paquete no tiene un destino georreferenciado';
+    END IF;
+    v_metros := ST_Distance(NEW.ubicacion_entrega::geography, NEW.ubicacion_destino::geography);
+    IF v_metros > 100 THEN
+        RAISE EXCEPTION USING ERRCODE = 'P2004',
+            MESSAGE = format('Entrega rechazada: estás a %s m del destino (máximo 100 m)', round(v_metros));
+    END IF;
+    RETURN NEW;
+END $$;
 
 
 --
@@ -631,6 +898,39 @@ CREATE TABLE public.paquete (
 
 
 --
+-- Name: ruta_paquete; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.ruta_paquete (
+    ruta_id integer NOT NULL,
+    paquete_id integer NOT NULL,
+    resultado character varying(32) DEFAULT 'Pendiente'::character varying NOT NULL,
+    fecha_resultado timestamp without time zone,
+    orden integer,
+    CONSTRAINT ck_ruta_paquete_resultado_fecha CHECK (((((resultado)::text = 'Pendiente'::text) AND (fecha_resultado IS NULL)) OR (((resultado)::text <> 'Pendiente'::text) AND (fecha_resultado IS NOT NULL)))),
+    CONSTRAINT ruta_paquete_resultado_check CHECK (((resultado)::text = ANY ((ARRAY['Pendiente'::character varying, 'Entregado'::character varying, 'Fallido'::character varying])::text[])))
+);
+
+
+--
+-- Name: mv_entregas_fallidas_comuna; Type: MATERIALIZED VIEW; Schema: public; Owner: -
+--
+
+CREATE MATERIALIZED VIEW public.mv_entregas_fallidas_comuna AS
+ SELECT c.id AS comuna_id,
+    c.nombre,
+    (count(*) FILTER (WHERE ((rp.resultado)::text = 'Fallido'::text)))::integer AS fallidas,
+    (count(rp.paquete_id))::integer AS intentos,
+    COALESCE(round(((100.0 * (count(*) FILTER (WHERE ((rp.resultado)::text = 'Fallido'::text)))::numeric) / (NULLIF(count(rp.paquete_id), 0))::numeric), 1), (0)::numeric) AS tasa_fallo,
+    c.geom
+   FROM (public.comuna c
+     LEFT JOIN (public.paquete p
+     JOIN public.ruta_paquete rp ON (((rp.paquete_id = p.id) AND ((rp.resultado)::text <> 'Pendiente'::text)))) ON (public.st_contains(c.geom, p.ubicacion_destino)))
+  GROUP BY c.id, c.nombre, c.geom
+  WITH NO DATA;
+
+
+--
 -- Name: repartidor; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -652,20 +952,6 @@ CREATE TABLE public.ruta (
     vehiculo_id integer NOT NULL,
     fecha timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     trazado public.geometry(LineString,4326)
-);
-
-
---
--- Name: ruta_paquete; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.ruta_paquete (
-    ruta_id integer NOT NULL,
-    paquete_id integer NOT NULL,
-    resultado character varying(32) DEFAULT 'Pendiente'::character varying NOT NULL,
-    fecha_resultado timestamp without time zone,
-    CONSTRAINT ck_ruta_paquete_resultado_fecha CHECK (((((resultado)::text = 'Pendiente'::text) AND (fecha_resultado IS NULL)) OR (((resultado)::text <> 'Pendiente'::text) AND (fecha_resultado IS NOT NULL)))),
-    CONSTRAINT ruta_paquete_resultado_check CHECK (((resultado)::text = ANY ((ARRAY['Pendiente'::character varying, 'Entregado'::character varying, 'Fallido'::character varying])::text[])))
 );
 
 
@@ -993,54 +1279,54 @@ COPY public.comuna (id, nombre, geom) FROM stdin;
 --
 
 COPY public.evento_seguimiento (id, paquete_id, estado, descripcion, fecha) FROM stdin;
-1	1	Registrado	Alta de demostración	2026-12-02 20:12:59.44965
-2	1	En reparto	Asignado a la ruta 1	2026-12-02 20:13:00.044863
-3	1	Entregado	Entregado al destinatario	2026-12-02 20:13:00.045154
-4	2	Registrado	Alta de demostración	2026-12-02 20:12:59.44965
-5	2	En reparto	Asignado a la ruta 2	2026-12-02 20:13:00.045969
-6	2	Entregado	Entregado al destinatario	2026-12-02 20:13:00.046137
-7	3	Registrado	Alta de demostración	2026-12-02 20:12:59.44965
-8	3	En reparto	Asignado a la ruta 3	2026-12-02 20:13:00.046988
-9	3	Entregado	Entregado al destinatario	2026-12-02 20:13:00.047206
-10	4	Registrado	Alta de demostración	2026-12-02 20:12:59.44965
-11	4	En reparto	Asignado a la ruta 4	2026-12-02 20:13:00.047883
-12	4	Entregado	Entregado al destinatario	2026-12-02 20:13:00.04802
-13	5	Registrado	Alta de demostración	2026-12-02 20:12:59.44965
-14	5	En reparto	Asignado a la ruta 5	2026-12-02 20:13:00.048596
-15	6	Registrado	Alta de demostración geoespacial	2026-12-02 20:12:59.44965
-16	7	Registrado	Alta de demostración geoespacial	2026-12-02 20:12:59.44965
-17	8	Registrado	Alta de demostración geoespacial	2026-12-02 20:12:59.44965
-18	9	Registrado	Alta de demostración geoespacial	2026-12-02 20:12:59.44965
-19	9	En centro	Recibido en el centro	2026-12-02 20:12:59.44965
-20	10	Registrado	Alta de demostración geoespacial	2026-12-02 20:12:59.44965
-21	11	Registrado	Alta de demostración geoespacial	2026-12-02 20:12:59.44965
-22	11	En centro	Recibido en el centro	2026-12-02 20:12:59.44965
-23	12	Registrado	Alta de demostración geoespacial	2026-12-02 20:12:59.44965
-24	13	Registrado	Alta de demostración geoespacial	2026-12-02 20:12:59.44965
-25	13	En reparto	Asignado a la ruta 6	2026-12-02 20:13:00.050615
-26	14	Registrado	Alta de demostración geoespacial	2026-12-02 20:12:59.44965
-27	14	En reparto	Asignado a la ruta 7	2026-12-02 20:13:00.050844
-28	14	Entregado	Entregado al destinatario	2026-12-02 20:13:00.05097
-29	15	Registrado	Alta de demostración geoespacial	2026-12-02 20:12:59.44965
-30	15	En reparto	Asignado a la ruta 8	2026-12-02 20:13:00.051231
-31	15	Reprogramado	Intento fallido 1 (Cliente ausente); reprogramado	2026-12-02 20:13:00.051535
-32	16	Registrado	Alta de demostración geoespacial	2026-12-02 20:12:59.44965
-33	16	En reparto	Asignado a la ruta 9	2026-12-02 20:13:00.051757
-34	16	Reprogramado	Intento fallido 1 (Cliente ausente); reprogramado	2026-12-02 20:13:00.051898
-35	16	En reparto	Asignado a la ruta 10	2026-12-02 20:13:00.052074
-36	16	Reprogramado	Intento fallido 2 (Dirección sin acceso); reprogramado	2026-12-02 20:13:00.052221
-37	17	Registrado	Alta de demostración geoespacial	2026-12-02 20:12:59.44965
-38	17	En reparto	Asignado a la ruta 11	2026-12-02 20:13:00.052418
-39	17	Reprogramado	Intento fallido 1 (Cliente ausente); reprogramado	2026-12-02 20:13:00.052563
-40	17	En reparto	Asignado a la ruta 12	2026-12-02 20:13:00.052715
-41	18	Registrado	Alta de demostración geoespacial	2026-12-02 20:12:59.44965
-42	19	Registrado	Alta de demostración geoespacial	2026-12-02 20:12:59.44965
-43	20	Registrado	Alta de demostración geoespacial	2026-12-02 20:12:59.44965
-44	20	En centro	Recibido en el centro	2026-12-02 20:12:59.44965
-45	21	Registrado	Alta de demostración geoespacial	2026-12-02 20:12:59.44965
-46	22	Registrado	Alta de demostración geoespacial	2026-12-02 20:12:59.44965
-47	22	En centro	Recibido en el centro	2026-12-02 20:12:59.44965
-48	23	Registrado	Alta de demostración geoespacial	2026-12-02 20:12:59.44965
+1	1	Registrado	Alta de demostración	2026-12-29 22:11:50.093494
+2	1	En reparto	Asignado a la ruta 1	2026-12-29 22:11:51.211427
+3	1	Entregado	Entregado al destinatario	2026-12-29 22:11:51.211818
+4	2	Registrado	Alta de demostración	2026-12-29 22:11:50.093494
+5	2	En reparto	Asignado a la ruta 2	2026-12-29 22:11:51.214007
+6	2	Entregado	Entregado al destinatario	2026-12-29 22:11:51.214215
+7	3	Registrado	Alta de demostración	2026-12-29 22:11:50.093494
+8	3	En reparto	Asignado a la ruta 3	2026-12-29 22:11:51.215366
+9	3	Entregado	Entregado al destinatario	2026-12-29 22:11:51.215578
+10	4	Registrado	Alta de demostración	2026-12-29 22:11:50.093494
+11	4	En reparto	Asignado a la ruta 4	2026-12-29 22:11:51.216848
+12	4	Entregado	Entregado al destinatario	2026-12-29 22:11:51.217003
+13	5	Registrado	Alta de demostración	2026-12-29 22:11:50.093494
+14	5	En reparto	Asignado a la ruta 5	2026-12-29 22:11:51.217684
+15	6	Registrado	Alta de demostración geoespacial	2026-12-29 22:11:50.093494
+16	7	Registrado	Alta de demostración geoespacial	2026-12-29 22:11:50.093494
+17	8	Registrado	Alta de demostración geoespacial	2026-12-29 22:11:50.093494
+18	9	Registrado	Alta de demostración geoespacial	2026-12-29 22:11:50.093494
+19	9	En centro	Recibido en el centro	2026-12-29 22:11:50.093494
+20	10	Registrado	Alta de demostración geoespacial	2026-12-29 22:11:50.093494
+21	11	Registrado	Alta de demostración geoespacial	2026-12-29 22:11:50.093494
+22	11	En centro	Recibido en el centro	2026-12-29 22:11:50.093494
+23	12	Registrado	Alta de demostración geoespacial	2026-12-29 22:11:50.093494
+24	13	Registrado	Alta de demostración geoespacial	2026-12-29 22:11:50.093494
+25	13	En reparto	Asignado a la ruta 6	2026-12-29 22:11:51.223275
+26	14	Registrado	Alta de demostración geoespacial	2026-12-29 22:11:50.093494
+27	14	En reparto	Asignado a la ruta 7	2026-12-29 22:11:51.223752
+28	14	Entregado	Entregado al destinatario	2026-12-29 22:11:51.224161
+29	15	Registrado	Alta de demostración geoespacial	2026-12-29 22:11:50.093494
+30	15	En reparto	Asignado a la ruta 8	2026-12-29 22:11:51.224571
+31	15	Reprogramado	Intento fallido 1 (Cliente ausente); reprogramado	2026-12-29 22:11:51.225017
+32	16	Registrado	Alta de demostración geoespacial	2026-12-29 22:11:50.093494
+33	16	En reparto	Asignado a la ruta 9	2026-12-29 22:11:51.225298
+34	16	Reprogramado	Intento fallido 1 (Cliente ausente); reprogramado	2026-12-29 22:11:51.225524
+35	16	En reparto	Asignado a la ruta 10	2026-12-29 22:11:51.225788
+36	16	Reprogramado	Intento fallido 2 (Dirección sin acceso); reprogramado	2026-12-29 22:11:51.225984
+37	17	Registrado	Alta de demostración geoespacial	2026-12-29 22:11:50.093494
+38	17	En reparto	Asignado a la ruta 11	2026-12-29 22:11:51.22623
+39	17	Reprogramado	Intento fallido 1 (Cliente ausente); reprogramado	2026-12-29 22:11:51.226573
+40	17	En reparto	Asignado a la ruta 12	2026-12-29 22:11:51.226915
+41	18	Registrado	Alta de demostración geoespacial	2026-12-29 22:11:50.093494
+42	19	Registrado	Alta de demostración geoespacial	2026-12-29 22:11:50.093494
+43	20	Registrado	Alta de demostración geoespacial	2026-12-29 22:11:50.093494
+44	20	En centro	Recibido en el centro	2026-12-29 22:11:50.093494
+45	21	Registrado	Alta de demostración geoespacial	2026-12-29 22:11:50.093494
+46	22	Registrado	Alta de demostración geoespacial	2026-12-29 22:11:50.093494
+47	22	En centro	Recibido en el centro	2026-12-29 22:11:50.093494
+48	23	Registrado	Alta de demostración geoespacial	2026-12-29 22:11:50.093494
 \.
 
 
@@ -1049,29 +1335,29 @@ COPY public.evento_seguimiento (id, paquete_id, estado, descripcion, fecha) FROM
 --
 
 COPY public.paquete (id, codigo, estado, peso, volumen, direccion_destino, intentos, fecha_compromiso, fecha_reprogramada, despachado_at, entregado_at, cliente_id, centro_id, ubicacion_destino, ubicacion_entrega, paquete_origen_id) FROM stdin;
-1	G5-DEMO-1	Entregado	2.00	0.50	Av. Providencia 1234, Providencia	0	2026-12-03 20:12:59.44965	\N	2026-12-02 20:12:59.44965	2026-12-02 20:12:59.44965	4	1	0101000020E6100000BA490C022BA751C06666666666B640C0	0101000020E6100000A5BDC11726A751C02D211FF46CB640C0	\N
-2	G5-DEMO-2	Entregado	2.00	0.50	Av. Irarrazaval 2500, Nunoa	0	2026-12-01 20:12:59.44965	\N	2026-12-02 20:12:59.44965	2026-12-02 20:12:59.44965	4	1	0101000020E61000006666666666A651C0273108AC1CBA40C0	0101000020E610000051DA1B7C61A651C0EEEBC03923BA40C0	\N
-3	G5-DEMO-3	Entregado	2.00	0.50	Huerfanos 1117, Santiago	0	2026-12-03 20:12:59.44965	\N	2026-12-02 20:12:59.44965	2026-12-02 20:12:59.44965	4	1	0101000020E6100000448B6CE7FBA951C0B81E85EB51B840C0	0101000020E61000002EFF21FDF6A951C07FD93D7958B840C0	\N
-4	G5-DEMO-4	Entregado	2.00	0.50	Av. Libertador Bernardo O'Higgins 3470, Estacion Central	0	2026-12-01 20:12:59.44965	\N	2026-12-02 20:12:59.44965	2026-12-02 20:12:59.44965	4	1	0101000020E6100000C1CAA145B6AB51C060E5D022DBB940C0	0101000020E6100000AB3E575BB1AB51C027A089B0E1B940C0	\N
-5	G5-DEMO-5	En reparto	2.00	0.50	Av. Departamental 1500, Macul	0	2026-12-03 20:12:59.44965	\N	2026-12-02 20:12:59.44965	\N	4	1	0101000020E61000001F85EB51B8A651C0AE47E17A14BE40C0	\N	\N
-6	G5-GEO-01	Registrado	3.50	0.60	Av. Providencia 2124, Providencia	0	2026-12-04 20:12:59.44965	\N	\N	\N	5	1	0101000020E61000007B14AE47E1A651C0AE47E17A14B640C0	\N	\N
-7	G5-GEO-02	Registrado	1.20	0.20	Av. Pedro de Valdivia 1215, Providencia	0	2026-12-03 20:12:59.44965	\N	\N	\N	4	1	0101000020E6100000D7A3703D0AA751C0F4FDD478E9B640C0	\N	\N
-8	G5-GEO-03	Registrado	6.00	1.10	Av. Grecia 840, Nunoa	0	2026-12-05 20:12:59.44965	\N	\N	\N	5	1	0101000020E61000007593180456A651C0EE7C3F355EBA40C0	\N	\N
-9	G5-GEO-04	En centro	2.40	0.40	Av. Irarrazaval 3100, Nunoa	0	2026-12-03 20:12:59.44965	\N	\N	\N	4	1	0101000020E61000003BDF4F8D97A651C0273108AC1CBA40C0	\N	\N
-10	G5-GEO-05	Registrado	0.80	0.10	Bandera 341, Santiago	0	2026-12-04 20:12:59.44965	\N	\N	\N	5	1	0101000020E6100000F6285C8FC2A951C0E3A59BC420B840C0	\N	\N
-11	G5-GEO-06	En centro	4.00	0.70	Av. Portugal 120, Santiago	0	2026-12-03 20:12:59.44965	\N	\N	\N	4	1	0101000020E6100000713D0AD7A3A851C00C022B8716B940C0	\N	\N
-12	G5-GEO-07	Registrado	2.20	0.30	San Diego 540, Santiago	0	2026-12-06 20:12:59.44965	\N	\N	\N	5	1	0101000020E6100000A8C64B3789A951C0EE7C3F355EBA40C0	\N	\N
-13	G5-GEO-08	En reparto	5.50	0.90	Alameda 3100, Estacion Central	0	2026-12-03 20:12:59.44965	\N	2026-12-02 20:12:59.44965	\N	4	1	0101000020E610000008AC1C5A64AB51C07D3F355EBAB940C0	\N	\N
-14	G5-GEO-09	Entregado	1.50	0.30	Exposicion 270, Estacion Central	0	2026-12-01 20:12:59.44965	\N	2026-12-02 20:12:59.44965	2026-12-02 20:12:59.44965	5	1	0101000020E61000002506819543AB51C0EE7C3F355EBA40C0	0101000020E6100000C1A8A44E40AB51C08A1F63EE5ABA40C0	\N
-15	G5-GEO-10	Reprogramado	3.00	0.50	Av. Carrascal 4500, Quinta Normal	1	2026-12-01 20:12:59.44965	2026-12-03 20:12:59.44965	2026-12-02 20:12:59.44965	\N	4	1	0101000020E6100000C1CAA145B6AB51C09EEFA7C64BB740C0	\N	\N
-16	G5-GEO-11	Reprogramado	2.80	0.50	Gran Avenida 3500, San Miguel	2	2026-11-30 20:12:59.44965	2026-12-03 20:12:59.44965	2026-12-02 20:12:59.44965	\N	5	1	0101000020E61000009A99999999A951C01F85EB51B8BE40C0	\N	\N
-17	G5-GEO-12	En reparto	4.50	0.80	Av. Vicuna Mackenna 6500, San Joaquin	1	2026-12-03 20:12:59.44965	\N	2026-12-02 20:12:59.44965	\N	4	1	0101000020E6100000BA490C022BA751C01F85EB51B8BE40C0	\N	\N
-18	G5-GEO-13	Registrado	2.00	0.40	Av. Pajaritos 3000, Maipu	0	2026-12-04 20:12:59.44965	\N	\N	\N	5	3	0101000020E61000008D976E1283B051C0E3A59BC420C040C0	\N	\N
-19	G5-GEO-14	Registrado	3.20	0.60	Av. Los Pajaritos 1500, Maipu	0	2026-12-03 20:12:59.44965	\N	\N	\N	4	3	0101000020E61000000000000000B051C052B81E85EBC140C0	\N	\N
-20	G5-GEO-15	En centro	1.00	0.20	Av. Pedro Aguirre Cerda 6500, Cerrillos	0	2026-12-05 20:12:59.44965	\N	\N	\N	5	3	0101000020E61000003BDF4F8D97AE51C0736891ED7CBF40C0	\N	\N
-21	G5-GEO-16	Registrado	7.50	1.40	Camino a Rinconada 1100, Maipu	0	2026-12-04 20:12:59.44965	\N	\N	\N	4	3	0101000020E6100000C3F5285C8FB251C0E17A14AE47C140C0	\N	\N
-22	G5-GEO-17	En centro	2.60	0.50	Av. 5 de Abril 400, Maipu	0	2026-12-03 20:12:59.44965	\N	\N	\N	5	3	0101000020E6100000FED478E926B151C0AE47E17A14BE40C0	\N	\N
-23	G5-GEO-18	Registrado	0.90	0.20	Av. Americo Vespucio 1900, Maipu	0	2026-12-04 20:12:59.44965	\N	\N	\N	4	3	0101000020E610000052B81E85EBB151C014AE47E17AC440C0	\N	\N
+1	G5-DEMO-1	Entregado	2.00	0.50	Av. Providencia 1234, Providencia	0	2026-12-30 22:11:50.093494	\N	2026-12-29 22:11:50.093494	2026-12-29 22:11:50.093494	4	1	0101000020E6100000BA490C022BA751C06666666666B640C0	0101000020E6100000A5BDC11726A751C02D211FF46CB640C0	\N
+2	G5-DEMO-2	Entregado	2.00	0.50	Av. Irarrazaval 2500, Nunoa	0	2026-12-28 22:11:50.093494	\N	2026-12-29 22:11:50.093494	2026-12-29 22:11:50.093494	4	1	0101000020E61000006666666666A651C0273108AC1CBA40C0	0101000020E610000051DA1B7C61A651C0EEEBC03923BA40C0	\N
+3	G5-DEMO-3	Entregado	2.00	0.50	Huerfanos 1117, Santiago	0	2026-12-30 22:11:50.093494	\N	2026-12-29 22:11:50.093494	2026-12-29 22:11:50.093494	4	1	0101000020E6100000448B6CE7FBA951C0B81E85EB51B840C0	0101000020E61000002EFF21FDF6A951C07FD93D7958B840C0	\N
+4	G5-DEMO-4	Entregado	2.00	0.50	Av. Libertador Bernardo O'Higgins 3470, Estacion Central	0	2026-12-28 22:11:50.093494	\N	2026-12-29 22:11:50.093494	2026-12-29 22:11:50.093494	4	1	0101000020E6100000C1CAA145B6AB51C060E5D022DBB940C0	0101000020E6100000AB3E575BB1AB51C027A089B0E1B940C0	\N
+5	G5-DEMO-5	En reparto	2.00	0.50	Av. Departamental 1500, Macul	0	2026-12-30 22:11:50.093494	\N	2026-12-29 22:11:50.093494	\N	4	1	0101000020E61000001F85EB51B8A651C0AE47E17A14BE40C0	\N	\N
+6	G5-GEO-01	Registrado	3.50	0.60	Av. Providencia 2124, Providencia	0	2026-12-31 22:11:50.093494	\N	\N	\N	4	1	0101000020E61000007B14AE47E1A651C0AE47E17A14B640C0	\N	\N
+7	G5-GEO-02	Registrado	1.20	0.20	Av. Pedro de Valdivia 1215, Providencia	0	2026-12-30 22:11:50.093494	\N	\N	\N	4	1	0101000020E6100000D7A3703D0AA751C0F4FDD478E9B640C0	\N	\N
+8	G5-GEO-03	Registrado	6.00	1.10	Av. Grecia 840, Nunoa	0	2027-01-01 22:11:50.093494	\N	\N	\N	4	1	0101000020E61000007593180456A651C0EE7C3F355EBA40C0	\N	\N
+9	G5-GEO-04	En centro	2.40	0.40	Av. Irarrazaval 3100, Nunoa	0	2026-12-30 22:11:50.093494	\N	\N	\N	4	1	0101000020E61000003BDF4F8D97A651C0273108AC1CBA40C0	\N	\N
+10	G5-GEO-05	Registrado	0.80	0.10	Bandera 341, Santiago	0	2026-12-31 22:11:50.093494	\N	\N	\N	4	1	0101000020E6100000F6285C8FC2A951C0E3A59BC420B840C0	\N	\N
+11	G5-GEO-06	En centro	4.00	0.70	Av. Portugal 120, Santiago	0	2026-12-30 22:11:50.093494	\N	\N	\N	4	1	0101000020E6100000713D0AD7A3A851C00C022B8716B940C0	\N	\N
+12	G5-GEO-07	Registrado	2.20	0.30	San Diego 540, Santiago	0	2027-01-02 22:11:50.093494	\N	\N	\N	4	1	0101000020E6100000A8C64B3789A951C0EE7C3F355EBA40C0	\N	\N
+13	G5-GEO-08	En reparto	5.50	0.90	Alameda 3100, Estacion Central	0	2026-12-30 22:11:50.093494	\N	2026-12-29 22:11:50.093494	\N	4	1	0101000020E610000008AC1C5A64AB51C07D3F355EBAB940C0	\N	\N
+14	G5-GEO-09	Entregado	1.50	0.30	Exposicion 270, Estacion Central	0	2026-12-28 22:11:50.093494	\N	2026-12-29 22:11:50.093494	2026-12-29 22:11:50.093494	4	1	0101000020E61000002506819543AB51C0EE7C3F355EBA40C0	0101000020E6100000C1A8A44E40AB51C08A1F63EE5ABA40C0	\N
+15	G5-GEO-10	Reprogramado	3.00	0.50	Av. Carrascal 4500, Quinta Normal	1	2026-12-28 22:11:50.093494	2026-12-30 22:11:50.093494	2026-12-29 22:11:50.093494	\N	4	1	0101000020E6100000C1CAA145B6AB51C09EEFA7C64BB740C0	\N	\N
+16	G5-GEO-11	Reprogramado	2.80	0.50	Gran Avenida 3500, San Miguel	2	2026-12-27 22:11:50.093494	2026-12-30 22:11:50.093494	2026-12-29 22:11:50.093494	\N	4	1	0101000020E61000009A99999999A951C01F85EB51B8BE40C0	\N	\N
+17	G5-GEO-12	En reparto	4.50	0.80	Av. Vicuna Mackenna 6500, San Joaquin	1	2026-12-30 22:11:50.093494	\N	2026-12-29 22:11:50.093494	\N	4	1	0101000020E6100000BA490C022BA751C01F85EB51B8BE40C0	\N	\N
+18	G5-GEO-13	Registrado	2.00	0.40	Av. Pajaritos 3000, Maipu	0	2026-12-31 22:11:50.093494	\N	\N	\N	4	3	0101000020E61000008D976E1283B051C0E3A59BC420C040C0	\N	\N
+19	G5-GEO-14	Registrado	3.20	0.60	Av. Los Pajaritos 1500, Maipu	0	2026-12-30 22:11:50.093494	\N	\N	\N	4	3	0101000020E61000000000000000B051C052B81E85EBC140C0	\N	\N
+20	G5-GEO-15	En centro	1.00	0.20	Av. Pedro Aguirre Cerda 6500, Cerrillos	0	2027-01-01 22:11:50.093494	\N	\N	\N	4	3	0101000020E61000003BDF4F8D97AE51C0736891ED7CBF40C0	\N	\N
+21	G5-GEO-16	Registrado	7.50	1.40	Camino a Rinconada 1100, Maipu	0	2026-12-31 22:11:50.093494	\N	\N	\N	4	3	0101000020E6100000C3F5285C8FB251C0E17A14AE47C140C0	\N	\N
+22	G5-GEO-17	En centro	2.60	0.50	Av. 5 de Abril 400, Maipu	0	2026-12-30 22:11:50.093494	\N	\N	\N	4	3	0101000020E6100000FED478E926B151C0AE47E17A14BE40C0	\N	\N
+23	G5-GEO-18	Registrado	0.90	0.20	Av. Americo Vespucio 1900, Maipu	0	2026-12-31 22:11:50.093494	\N	\N	\N	4	3	0101000020E610000052B81E85EBB151C014AE47E17AC440C0	\N	\N
 \.
 
 
@@ -1090,6 +1376,8 @@ COPY public.posicion_vehiculo (id, vehiculo_id, ubicacion, registrada_at) FROM s
 COPY public.repartidor (id, usuario_id, centro_id) FROM stdin;
 1	2	1
 2	3	1
+3	6	1
+4	7	1
 \.
 
 
@@ -1098,18 +1386,18 @@ COPY public.repartidor (id, usuario_id, centro_id) FROM stdin;
 --
 
 COPY public.ruta (id, centro_id, repartidor_id, vehiculo_id, fecha, trazado) FROM stdin;
-1	1	1	1	2026-12-02 20:12:59.44965	\N
-2	1	1	1	2026-12-02 20:12:59.44965	\N
-3	1	2	1	2026-12-02 20:12:59.44965	\N
-4	1	2	1	2026-12-02 20:12:59.44965	\N
-5	1	2	1	2026-12-02 20:12:59.44965	\N
-6	1	1	1	2026-12-02 20:12:59.44965	\N
-7	1	1	1	2026-12-02 20:12:59.44965	\N
-8	1	1	1	2026-12-02 20:12:59.44965	\N
-9	1	1	1	2026-12-02 20:12:59.44965	\N
-10	1	1	1	2026-12-02 20:12:59.44965	\N
-11	1	1	1	2026-12-02 20:12:59.44965	\N
-12	1	1	1	2026-12-02 20:12:59.44965	\N
+1	1	1	1	2026-12-29 22:11:50.093494	\N
+2	1	1	1	2026-12-29 22:11:50.093494	\N
+3	1	2	1	2026-12-29 22:11:50.093494	\N
+4	1	2	1	2026-12-29 22:11:50.093494	\N
+5	1	2	1	2026-12-29 22:11:50.093494	\N
+6	1	1	1	2026-12-29 22:11:50.093494	\N
+7	1	1	1	2026-12-29 22:11:50.093494	\N
+8	1	1	1	2026-12-29 22:11:50.093494	\N
+9	1	1	1	2026-12-29 22:11:50.093494	\N
+10	1	1	1	2026-12-29 22:11:50.093494	\N
+11	1	1	1	2026-12-29 22:11:50.093494	\N
+12	1	1	1	2026-12-29 22:11:50.093494	\N
 \.
 
 
@@ -1117,19 +1405,19 @@ COPY public.ruta (id, centro_id, repartidor_id, vehiculo_id, fecha, trazado) FRO
 -- Data for Name: ruta_paquete; Type: TABLE DATA; Schema: public; Owner: -
 --
 
-COPY public.ruta_paquete (ruta_id, paquete_id, resultado, fecha_resultado) FROM stdin;
-1	1	Entregado	2026-12-02 20:12:59.44965
-2	2	Entregado	2026-12-02 20:12:59.44965
-3	3	Entregado	2026-12-02 20:12:59.44965
-4	4	Entregado	2026-12-02 20:12:59.44965
-5	5	Pendiente	\N
-6	13	Pendiente	\N
-7	14	Entregado	2026-12-02 20:12:59.44965
-8	15	Fallido	2026-12-02 20:12:59.44965
-9	16	Fallido	2026-12-02 20:12:59.44965
-10	16	Fallido	2026-12-02 20:12:59.44965
-11	17	Fallido	2026-12-02 20:12:59.44965
-12	17	Pendiente	\N
+COPY public.ruta_paquete (ruta_id, paquete_id, resultado, fecha_resultado, orden) FROM stdin;
+1	1	Entregado	2026-12-29 22:11:50.093494	\N
+2	2	Entregado	2026-12-29 22:11:50.093494	\N
+3	3	Entregado	2026-12-29 22:11:50.093494	\N
+4	4	Entregado	2026-12-29 22:11:50.093494	\N
+5	5	Pendiente	\N	\N
+6	13	Pendiente	\N	\N
+7	14	Entregado	2026-12-29 22:11:50.093494	\N
+8	15	Fallido	2026-12-29 22:11:50.093494	\N
+9	16	Fallido	2026-12-29 22:11:50.093494	\N
+10	16	Fallido	2026-12-29 22:11:50.093494	\N
+11	17	Fallido	2026-12-29 22:11:50.093494	\N
+12	17	Pendiente	\N	\N
 \.
 
 
@@ -1151,6 +1439,8 @@ COPY public.usuario (id, nombre, email, rol, keycloak_id) FROM stdin;
 3	repartidor2	repartidor2@grupo5.cl	repartidor	50000000-0000-4000-8000-000000000003
 4	cliente1	cliente1@grupo5.cl	cliente	50000000-0000-4000-8000-000000000004
 5	cliente2	cliente2@grupo5.cl	cliente	50000000-0000-4000-8000-000000000005
+6	repartidor3	repartidor3@grupo5.cl	repartidor	50000000-0000-4000-8000-000000000006
+7	repartidor4	repartidor4@grupo5.cl	repartidor	50000000-0000-4000-8000-000000000007
 \.
 
 
@@ -1160,6 +1450,56 @@ COPY public.usuario (id, nombre, email, rol, keycloak_id) FROM stdin;
 
 COPY public.vehiculo (id, patente, capacidad_peso, capacidad_volumen, centro_id) FROM stdin;
 1	G5-TEST	100.00	10.00	1
+2	G5-RUTA-2	100.00	10.00	1
+3	G5-RUTA-3	100.00	10.00	1
+\.
+
+
+--
+-- Data for Name: geocode_settings; Type: TABLE DATA; Schema: tiger; Owner: -
+--
+
+COPY tiger.geocode_settings (name, setting, unit, category, short_desc) FROM stdin;
+\.
+
+
+--
+-- Data for Name: pagc_gaz; Type: TABLE DATA; Schema: tiger; Owner: -
+--
+
+COPY tiger.pagc_gaz (id, seq, word, stdword, token, is_custom) FROM stdin;
+\.
+
+
+--
+-- Data for Name: pagc_lex; Type: TABLE DATA; Schema: tiger; Owner: -
+--
+
+COPY tiger.pagc_lex (id, seq, word, stdword, token, is_custom) FROM stdin;
+\.
+
+
+--
+-- Data for Name: pagc_rules; Type: TABLE DATA; Schema: tiger; Owner: -
+--
+
+COPY tiger.pagc_rules (id, rule, is_custom) FROM stdin;
+\.
+
+
+--
+-- Data for Name: topology; Type: TABLE DATA; Schema: topology; Owner: -
+--
+
+COPY topology.topology (id, name, srid, "precision", hasz) FROM stdin;
+\.
+
+
+--
+-- Data for Name: layer; Type: TABLE DATA; Schema: topology; Owner: -
+--
+
+COPY topology.layer (topology_id, layer_id, schema_name, table_name, feature_column, feature_type, level, child_id) FROM stdin;
 \.
 
 
@@ -1209,7 +1549,7 @@ SELECT pg_catalog.setval('public.posicion_vehiculo_id_seq', 1, false);
 -- Name: repartidor_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
 --
 
-SELECT pg_catalog.setval('public.repartidor_id_seq', 2, true);
+SELECT pg_catalog.setval('public.repartidor_id_seq', 4, true);
 
 
 --
@@ -1223,14 +1563,21 @@ SELECT pg_catalog.setval('public.ruta_id_seq', 12, true);
 -- Name: usuario_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
 --
 
-SELECT pg_catalog.setval('public.usuario_id_seq', 5, true);
+SELECT pg_catalog.setval('public.usuario_id_seq', 7, true);
 
 
 --
 -- Name: vehiculo_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
 --
 
-SELECT pg_catalog.setval('public.vehiculo_id_seq', 1, true);
+SELECT pg_catalog.setval('public.vehiculo_id_seq', 3, true);
+
+
+--
+-- Name: topology_id_seq; Type: SEQUENCE SET; Schema: topology; Owner: -
+--
+
+SELECT pg_catalog.setval('topology.topology_id_seq', 1, false);
 
 
 --
@@ -1398,6 +1745,20 @@ CREATE INDEX idx_evento_seguimiento_paquete_fecha ON public.evento_seguimiento U
 
 
 --
+-- Name: idx_mv_fallidas_comuna; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_mv_fallidas_comuna ON public.mv_entregas_fallidas_comuna USING btree (comuna_id);
+
+
+--
+-- Name: idx_mv_fallidas_geom_gist; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_mv_fallidas_geom_gist ON public.mv_entregas_fallidas_comuna USING gist (geom);
+
+
+--
 -- Name: idx_mv_rendimiento_centro_repartidor; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1478,7 +1839,14 @@ CREATE TRIGGER capacidad_modificada BEFORE UPDATE ON public.vehiculo FOR EACH RO
 -- Name: ruta_paquete coherencia_asignacion; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER coherencia_asignacion BEFORE INSERT OR DELETE OR UPDATE ON public.ruta_paquete FOR EACH ROW EXECUTE FUNCTION public.proteger_asignacion();
+CREATE TRIGGER coherencia_asignacion BEFORE INSERT OR DELETE ON public.ruta_paquete FOR EACH ROW EXECUTE FUNCTION public.proteger_asignacion();
+
+
+--
+-- Name: ruta_paquete coherencia_asignacion_cambio; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER coherencia_asignacion_cambio BEFORE UPDATE OF ruta_id, paquete_id, resultado, fecha_resultado ON public.ruta_paquete FOR EACH ROW EXECUTE FUNCTION public.proteger_asignacion();
 
 
 --
@@ -1493,6 +1861,27 @@ CREATE TRIGGER coherencia_ruta BEFORE INSERT OR UPDATE ON public.ruta FOR EACH R
 --
 
 CREATE TRIGGER destination_audit_before_update BEFORE UPDATE OF direccion_destino ON public.paquete FOR EACH ROW EXECUTE FUNCTION public.audit_destination_change();
+
+
+--
+-- Name: paquete destino_devolucion; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER destino_devolucion BEFORE INSERT ON public.paquete FOR EACH ROW EXECUTE FUNCTION public.completar_destino_devolucion();
+
+
+--
+-- Name: paquete destino_final; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER destino_final BEFORE UPDATE OF ubicacion_destino ON public.paquete FOR EACH ROW EXECUTE FUNCTION public.proteger_destino_final();
+
+
+--
+-- Name: paquete entrega_gps; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER entrega_gps BEFORE UPDATE OF estado ON public.paquete FOR EACH ROW WHEN ((((new.estado)::text = 'Entregado'::text) AND ((old.estado)::text IS DISTINCT FROM 'Entregado'::text))) EXECUTE FUNCTION public.validar_entrega_gps();
 
 
 --
@@ -1641,6 +2030,13 @@ ALTER TABLE ONLY public.ruta
 
 ALTER TABLE ONLY public.vehiculo
     ADD CONSTRAINT fk_vehiculo_centro FOREIGN KEY (centro_id) REFERENCES public.centro_distribucion(id);
+
+
+--
+-- Name: mv_entregas_fallidas_comuna; Type: MATERIALIZED VIEW DATA; Schema: public; Owner: -
+--
+
+REFRESH MATERIALIZED VIEW public.mv_entregas_fallidas_comuna;
 
 
 --
