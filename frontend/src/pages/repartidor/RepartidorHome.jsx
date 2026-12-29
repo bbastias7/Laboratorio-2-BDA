@@ -15,6 +15,8 @@ import { useToast } from '../../components/ui/Toast.jsx';
 import { explainError } from '../../lib/serverMessages.js';
 import { formatDate } from '../../lib/format.js';
 import { shortCode } from '../../lib/code.js';
+import { LocationPicker } from '../../components/map/LocationPicker.jsx';
+import { RouteTracking } from '../../components/map/RouteTracking.jsx';
 import { ShipmentCode } from '../../components/shipment/ShipmentCode.jsx';
 
 // SP2 rule (registrar_entrega_fallida): attempts 1-3 reprogram the package, the 4th failure returns it to origin.
@@ -36,6 +38,8 @@ export function RepartidorHome() {
 
   const [action, setAction] = useState(null); // { kind: 'entregado' | 'fallida', item }
   const [motivo, setMotivo] = useState('');
+  const [ubicacion, setUbicacion] = useState(null);
+  const [tracked, setTracked] = useState(null);
   const [busy, setBusy] = useState(false);
   const [dialogError, setDialogError] = useState(null);
   const [lastResult, setLastResult] = useState(null);
@@ -58,7 +62,7 @@ export function RepartidorHome() {
     return [...map.values()].sort((a, b) => b.rutaId - a.rutaId);
   }, [data]);
 
-  const open = (kind, item) => { setAction({ kind, item }); setMotivo(''); setDialogError(null); };
+  const open = (kind, item) => { setAction({ kind, item }); setMotivo(''); setUbicacion(null); setDialogError(null); };
   const close = () => { if (!busy) setAction(null); };
 
   const confirm = async () => {
@@ -67,7 +71,7 @@ export function RepartidorHome() {
     setDialogError(null);
     try {
       if (kind === 'entregado') {
-        await paquetes.marcarEntregado(item.paqueteId, item.rutaId);
+        await paquetes.marcarEntregado(item.paqueteId, item.rutaId, ubicacion);
         setLastResult({ tone: 'success', title: `${shortCode(item.codigo)} marcado como entregado`, text: 'La entrega quedó registrada y el cliente ya lo ve en su seguimiento.' });
         toast.success(`${shortCode(item.codigo)} entregado`);
       } else {
@@ -136,6 +140,12 @@ export function RepartidorHome() {
               <span className="mono">{formatDate(g.fecha)}</span> · {g.items.length} {g.items.length === 1 ? 'entrega' : 'entregas'}
             </p>
           </div>
+          {g.items.some((e) => e.resultado === 'Pendiente') && (
+            <Button variant="secondary" icon="route" onClick={() => setTracked((t) => (t === g.rutaId ? null : g.rutaId))}>
+              {tracked === g.rutaId ? 'Ocultar mapa' : 'Ver ruta en el mapa'}
+            </Button>
+          )}
+          {tracked === g.rutaId && <RouteTracking rutaId={g.rutaId} reportable />}
           <ul className="deliveries">
             {g.items.map((e) => (
               <li key={`${e.rutaId}-${e.paqueteId}`} className="delivery">
@@ -178,6 +188,7 @@ export function RepartidorHome() {
         error={dialogError}
       >
         <p>Confirma que entregaste el paquete en <strong>{action?.item.direccionDestino}</strong>. Esta acción no se puede deshacer desde la app.</p>
+        <LocationPicker value={ubicacion} onChange={setUbicacion} />
       </ConfirmDialog>
 
       <ConfirmDialog

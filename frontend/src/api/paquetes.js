@@ -10,7 +10,7 @@ export const pagePaquetes = (query, signal) => getPage('/api/paquete', query, si
 export const getPaquete = (id, signal) => get(`/api/paquete/${id}`, undefined, signal);
 /**
  * POST /api/paquete. cliente or despachador.
- * Required: centroDistId, peso (>0), volumen (>0), direccionDestino, fechaCompromiso (ISO local, "2026-11-05T18:00:00").
+ * Required: ubicacionDestino (GeoJSON Point; the center is assigned by coverage), peso (>0), volumen (>0), direccionDestino, fechaCompromiso (ISO local, "2026-11-05T18:00:00").
  * A cliente's usuarioClienteId is taken from the token; a despachador must send usuarioClienteId.
  * codigo, estado, intentos and the lifecycle dates are set by the server.
  */
@@ -23,5 +23,5 @@ export const deletePaquete = (id) => del(`/api/paquete/${id}`);
 export const cambiarDireccion = (id, direccionDestino) => patch(`/api/paquete/${id}/direccion`, { direccionDestino });
 /** POST /api/paquete/{id}/entrega-fallida. repartidor (own route). SP2: reprograms or returns to origin. */
 export const registrarEntregaFallida = (id, { rutaId, motivo }) => post(`/api/paquete/${id}/entrega-fallida`, { rutaId, motivo });
-/** PATCH /api/paquete/{id}/entregado. repartidor (own route). */
-export const marcarEntregado = (id, rutaId) => patch(`/api/paquete/${id}/entregado`, { rutaId });
+/** PATCH /api/paquete/{id}/entregado. repartidor (own route). ubicacion: GeoJSON Point; 422 beyond 100 m. */
+export const marcarEntregado = (id, rutaId, ubicacion) => patch(`/api/paquete/${id}/entregado`, { rutaId, ubicacion });
