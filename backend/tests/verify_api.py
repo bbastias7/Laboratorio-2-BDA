@@ -92,7 +92,7 @@ def run():
     veh = next(v["vehiculoId"] for v in request("GET", "/api/vehiculos", token=admin) if v["patente"] == "G5-TEST")
     promise = (datetime.now() + timedelta(days=2)).isoformat(timespec="seconds")
     def package(weight=2):
-        return request("POST", "/api/paquete", {"centroDistId": center, "peso": weight, "volumen": 0.5,
+        return request("POST", "/api/paquete", {"ubicacionDestino": {"type": "Point", "coordinates": [-70.65, -33.45]}, "peso": weight, "volumen": 0.5,
              "direccionDestino": "Destino prueba API", "fechaCompromiso": promise,
              "usuarioClienteId": profile["usuarioId"], "estado": "Entregado", "intentos": 99,
              "fechaReprogramada": "2100-01-01T00:00:00"}, c1, 201)
@@ -146,8 +146,8 @@ def run():
     request("GET", f'/api/paquete/{big["paqueteId"]}', token=admin, status=404)
     ok = package()
     rid = assign(ok["paqueteId"])["rutaId"]
-    request("PATCH", f'/api/paquete/{ok["paqueteId"]}/entregado', {"rutaId": rid}, r1)
-    request("PATCH", f'/api/paquete/{ok["paqueteId"]}/entregado', {"rutaId": rid}, r1, 409)
+    request("PATCH", f'/api/paquete/{ok["paqueteId"]}/entregado', {"rutaId": rid, "ubicacion": {"type": "Point", "coordinates": [-70.65, -33.45]}}, r1)
+    request("PATCH", f'/api/paquete/{ok["paqueteId"]}/entregado', {"rutaId": rid, "ubicacion": {"type": "Point", "coordinates": [-70.65, -33.45]}}, r1, 409)
     # El destino de un paquete en estado final no se modifica.
     request("PATCH", f'/api/paquete/{ok["paqueteId"]}/direccion', {"direccionDestino": "Tras entrega"}, c1, 409)
     request("PATCH", f"/api/paquete/{pid}/direccion", {"direccionDestino": "Tras retorno"}, c1, 409)
@@ -198,7 +198,9 @@ def run():
     assert request("GET", f"/api/auditoria/{aid}", token=admin) == audits[0]
     # PUT de la asociación utiliza el procedimiento y no permite reabrir historial.
     rid = assign(pid)["rutaId"]
-    request("PUT", f"/api/rutapaquete/{rid}/{pid}", {"resultado": "Entregado"}, admin)
+    # Lab 2: sin GPS no se puede marcar Entregado; lo hace el repartidor desde el destino.
+    request("PUT", f"/api/rutapaquete/{rid}/{pid}", {"resultado": "Entregado"}, admin, 422)
+    request("PATCH", f"/api/paquete/{pid}/entregado", {"rutaId": rid, "ubicacion": {"type": "Point", "coordinates": [-70.65, -33.45]}}, r1)
     assert request("GET", f"/api/paquete/{pid}", token=c1)["estado"] == "Entregado"
     request("PUT", f"/api/rutapaquete/{rid}/{pid}", {"resultado": "Pendiente"}, admin, 400)
     request("DELETE", f"/api/rutapaquete/{rid}/{pid}", token=admin, status=409)

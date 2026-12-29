@@ -39,7 +39,7 @@ def run():
     veh = next(v["vehiculoId"] for v in request("GET", "/api/vehiculos", token=admin) if v["patente"] == "G5-TEST")
 
     def package(weight=2):
-        return request("POST", "/api/paquete", {"centroDistId": ctr, "peso": weight, "volumen": 0.5,
+        return request("POST", "/api/paquete", {"ubicacionDestino": {"type": "Point", "coordinates": [-70.65, -33.45]}, "peso": weight, "volumen": 0.5,
             "direccionDestino": "Prueba concurrente", "fechaCompromiso":
             (datetime.now() + timedelta(days=2)).isoformat(timespec="seconds")}, cliente, 201)
 
@@ -54,7 +54,7 @@ def run():
     payload["direccionDestino"] = "Editado durante entrega"
 
     # La entrega mantiene su cambio sin confirmar mientras comienza el PUT.
-    delivery = subprocess.Popen(args + ["-c", f"BEGIN; CALL registrar_entrega_exitosa({pid},{rid}); "
+    delivery = subprocess.Popen(args + ["-c", f"BEGIN; CALL registrar_entrega_exitosa({pid},{rid},ST_SetSRID(ST_MakePoint(-70.65,-33.45),4326)); "
                                          "SELECT pg_sleep(4); COMMIT;"], env=env,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:

@@ -1,5 +1,7 @@
 \set ON_ERROR_STOP on
 BEGIN;
+-- Lab 2: destino de prueba para las reglas heredadas del Lab 1 (se revierte con ROLLBACK).
+ALTER TABLE paquete ALTER COLUMN ubicacion_destino SET DEFAULT ST_SetSRID(ST_MakePoint(-70.65,-33.45),4326);
 CREATE FUNCTION pg_temp.rechaza(q text) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
  BEGIN EXECUTE q;
@@ -69,7 +71,7 @@ BEGIN
  THEN RAISE EXCEPTION 'Retorno incorrecto'; END IF;
  -- El destino de un paquete en estado final no cambia.
  PERFORM pg_temp.rechaza(format('UPDATE paquete SET direccion_destino=''Tras retorno'' WHERE id=%s',pid));
- UPDATE paquete SET estado='Entregado' WHERE id=pid;
+ UPDATE paquete SET estado='Entregado', ubicacion_entrega=ubicacion_destino WHERE id=pid;
  PERFORM pg_temp.rechaza(format('UPDATE paquete SET direccion_destino=''Tras entrega'' WHERE id=%s',pid));
  -- La auditoría es inmutable.
  PERFORM pg_temp.rechaza('UPDATE auditoria_direccion SET direccion_nueva=''Alterada''');
@@ -83,6 +85,8 @@ ROLLBACK;
 
 \set ON_ERROR_STOP on
 BEGIN;
+-- Lab 2: destino de prueba para las reglas heredadas del Lab 1 (se revierte con ROLLBACK).
+ALTER TABLE paquete ALTER COLUMN ubicacion_destino SET DEFAULT ST_SetSRID(ST_MakePoint(-70.65,-33.45),4326);
 DO $$ DECLARE actor int; cli int; ctr int; u1 int; u2 int; rep1 int; rep2 int; veh int; p1 int; p2 int; rid int; pct numeric; promedio numeric; i int;
 BEGIN
  SELECT id INTO actor FROM usuario WHERE email='despachador@grupo5.cl';
@@ -101,8 +105,8 @@ BEGIN
  CALL asignar_ruta(ctr,rep1,veh,now()::timestamp,ARRAY[p1],rid);
  CALL registrar_entrega_fallida(p1,rid,'Reintento');
  CALL asignar_ruta(ctr,rep2,veh,now()::timestamp,ARRAY[p1,p2],rid);
- CALL registrar_entrega_exitosa(p1,rid);
- CALL registrar_entrega_exitosa(p2,rid);
+ CALL registrar_entrega_exitosa(p1,rid,ST_SetSRID(ST_MakePoint(-70.65,-33.45),4326));
+ CALL registrar_entrega_exitosa(p2,rid,ST_SetSRID(ST_MakePoint(-70.65,-33.45),4326));
  IF EXISTS(SELECT 1 FROM mv_rendimiento_entregas WHERE centro_id=ctr) THEN RAISE EXCEPTION 'La vista se actualizó sin refresco'; END IF;
  REFRESH MATERIALIZED VIEW mv_rendimiento_entregas;
  SELECT round(100.0*sum(entregas_a_tiempo)/nullif(sum(entregas_totales),0),2),
@@ -121,7 +125,7 @@ BEGIN
   VALUES(1,0.1,'Umbral',now()+CASE WHEN i<=16 THEN interval '1 day' ELSE interval '-1 day' END,cli,ctr)
   RETURNING id INTO p2;
   CALL asignar_ruta(ctr,rep2,veh,now()::timestamp,ARRAY[p2],rid);
-  CALL registrar_entrega_exitosa(p2,rid);
+  CALL registrar_entrega_exitosa(p2,rid,ST_SetSRID(ST_MakePoint(-70.65,-33.45),4326));
  END LOOP;
  REFRESH MATERIALIZED VIEW mv_rendimiento_entregas;
  IF (SELECT pct_a_tiempo FROM mv_rendimiento_entregas WHERE centro_id=ctr AND repartidor_id=rep2)<>85
@@ -131,7 +135,7 @@ BEGIN
  INSERT INTO paquete(peso,volumen,direccion_destino,fecha_compromiso,cliente_id,centro_id)
  VALUES(1,0.1,'Bajo umbral',now()-interval '1 day',cli,ctr) RETURNING id INTO p2;
  CALL asignar_ruta(ctr,rep2,veh,now()::timestamp,ARRAY[p2],rid);
- CALL registrar_entrega_exitosa(p2,rid);
+ CALL registrar_entrega_exitosa(p2,rid,ST_SetSRID(ST_MakePoint(-70.65,-33.45),4326));
  REFRESH MATERIALIZED VIEW mv_rendimiento_entregas;
  IF NOT EXISTS(SELECT 1 FROM mv_rendimiento_entregas WHERE centro_id=ctr AND repartidor_id=rep2
                AND 100.0*entregas_a_tiempo/nullif(entregas_totales,0)<85)
@@ -141,6 +145,8 @@ ROLLBACK;
 \echo Pruebas de reportes aprobadas
 
 BEGIN;
+-- Lab 2: destino de prueba para las reglas heredadas del Lab 1 (se revierte con ROLLBACK).
+ALTER TABLE paquete ALTER COLUMN ubicacion_destino SET DEFAULT ST_SetSRID(ST_MakePoint(-70.65,-33.45),4326);
 CREATE FUNCTION pg_temp.rechaza(q text) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
  BEGIN EXECUTE q;
@@ -161,7 +167,7 @@ BEGIN
  INSERT INTO paquete(peso,volumen,direccion_destino,fecha_compromiso,cliente_id,centro_id)
  VALUES(1,1.5,'C',now()+interval '1 day',cli,ctr) RETURNING id INTO p3;
  CALL asignar_ruta(ctr,rep,veh,now()::timestamp,ARRAY[p1],rid);
- CALL registrar_entrega_exitosa(p1,rid);
+ CALL registrar_entrega_exitosa(p1,rid,ST_SetSRID(ST_MakePoint(-70.65,-33.45),4326));
  PERFORM pg_temp.rechaza(format('CALL agregar_paquete_ruta(%s,%s)',rid,p2));
  PERFORM pg_temp.rechaza(format('CALL agregar_paquete_ruta(%s,%s)',rid,p3));
  PERFORM pg_temp.rechaza(format('UPDATE vehiculo SET capacidad_peso=5 WHERE id=%s',veh));
