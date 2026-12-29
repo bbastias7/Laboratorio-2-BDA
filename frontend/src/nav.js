@@ -21,6 +21,7 @@ export const ROLE_NAV = {
   despachador: [
     { to: '/despachador', label: 'Operación', icon: 'list', end: true },
     { to: '/despachador/rutas/asignar', label: 'Asignar ruta', icon: 'route' },
+    { to: '/despachador/rutas/mapa', label: 'Rutas en mapa', icon: 'truck' },
     { to: '/despachador/mantenedores', label: 'Mantenedores', icon: 'building' },
     { to: '/despachador/auditoria', label: 'Auditoría', icon: 'clock' },
     { to: '/despachador/reportes', label: 'Reportes', icon: 'chart' },
