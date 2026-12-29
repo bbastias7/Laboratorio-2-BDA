@@ -100,7 +100,7 @@ BEGIN
   n := n + 1;
   INSERT INTO paquete(codigo,peso,volumen,direccion_destino,ubicacion_destino,fecha_compromiso,cliente_id,centro_id)
   SELECT r.codigo,r.peso,r.volumen,r.direccion,ST_SetSRID(ST_MakePoint(r.lng,r.lat),4326),
-         now() + r.dias * interval '1 day',cli[1 + n % 2],c.id
+         now() + r.dias * interval '1 day',cli[1],c.id
     FROM centro_distribucion c WHERE c.nombre=r.centro RETURNING id,centro_id INTO pid,ctr;
   INSERT INTO evento_seguimiento(paquete_id,estado,descripcion) VALUES(pid,'Registrado','Alta de demostración geoespacial');
   IF r.plan='En centro' THEN

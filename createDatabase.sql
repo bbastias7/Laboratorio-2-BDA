@@ -1,4 +1,4 @@
--- Instalación completa equivalente a database/01..06. Usar una base vacía.
+-- Instalación completa equivalente a database/01..07. Usar una base vacía.
 BEGIN;
 
 -- 01-dbCreate.sql
@@ -685,7 +685,7 @@ BEGIN
   n := n + 1;
   INSERT INTO paquete(codigo,peso,volumen,direccion_destino,ubicacion_destino,fecha_compromiso,cliente_id,centro_id)
   SELECT r.codigo,r.peso,r.volumen,r.direccion,ST_SetSRID(ST_MakePoint(r.lng,r.lat),4326),
-         now() + r.dias * interval '1 day',cli[1 + n % 2],c.id
+         now() + r.dias * interval '1 day',cli[1],c.id
     FROM centro_distribucion c WHERE c.nombre=r.centro RETURNING id,centro_id INTO pid,ctr;
   INSERT INTO evento_seguimiento(paquete_id,estado,descripcion) VALUES(pid,'Registrado','Alta de demostración geoespacial');
   IF r.plan='En centro' THEN
@@ -752,5 +752,258 @@ INSERT INTO comuna (nombre, geom) VALUES ('San Miguel', ST_GeomFromText('MULTIPO
 INSERT INTO comuna (nombre, geom) VALUES ('San Ramón', ST_GeomFromText('MULTIPOLYGON(((-70.638107 -33.518681,-70.637405 -33.518786,-70.636595 -33.518729,-70.635462 -33.529148,-70.635079 -33.530532,-70.63476 -33.532888,-70.634102 -33.542666,-70.632926 -33.549346,-70.63102 -33.558066,-70.632464 -33.558143,-70.654708 -33.555,-70.653546 -33.55002,-70.650988 -33.540844,-70.650916 -33.540186,-70.651108 -33.539787,-70.648003 -33.528614,-70.647708 -33.528235,-70.644621 -33.517367,-70.638107 -33.518681)))', 4326));
 INSERT INTO comuna (nombre, geom) VALUES ('Santiago', ST_GeomFromText('MULTIPOLYGON(((-70.651752 -33.432116,-70.640599 -33.434803,-70.635364 -33.435924,-70.635288 -33.436885,-70.634578 -33.439573,-70.629842 -33.455426,-70.626053 -33.468832,-70.625762 -33.469206,-70.624579 -33.469957,-70.625523 -33.470859,-70.627907 -33.472358,-70.634628 -33.47466,-70.63743 -33.475849,-70.640615 -33.476725,-70.642889 -33.476957,-70.652433 -33.476929,-70.65388 -33.476877,-70.657236 -33.476438,-70.661063 -33.476125,-70.669514 -33.476175,-70.671728 -33.476387,-70.671682 -33.47847,-70.680932 -33.478464,-70.680755 -33.476479,-70.676261 -33.476669,-70.673609 -33.476447,-70.672017 -33.476533,-70.671983 -33.475829,-70.672612 -33.475463,-70.672777 -33.475177,-70.672939 -33.470634,-70.680074 -33.470715,-70.679692 -33.470081,-70.679048 -33.469437,-70.677831 -33.450944,-70.677933 -33.450492,-70.679016 -33.45073,-70.679089 -33.448368,-70.679454 -33.446017,-70.679563 -33.443934,-70.691848 -33.44449,-70.691551 -33.439503,-70.691335 -33.439483,-70.691051 -33.439185,-70.685447 -33.438802,-70.685492 -33.438057,-70.684922 -33.437918,-70.684918 -33.437703,-70.683735 -33.437676,-70.683819 -33.436683,-70.68134 -33.436156,-70.681005 -33.437454,-70.681843 -33.437513,-70.681812 -33.438559,-70.680071 -33.438451,-70.680582 -33.432763,-70.680718 -33.429817,-70.680594 -33.42902,-70.679876 -33.427911,-70.679255 -33.427384,-70.678166 -33.426856,-70.676657 -33.426828,-70.672002 -33.428263,-70.671989 -33.428152,-70.671826 -33.428309,-70.671387 -33.426515,-70.667998 -33.427761,-70.661277 -33.429937,-70.651752 -33.432116)))', 4326));
 INSERT INTO comuna (nombre, geom) VALUES ('Vitacura', ST_GeomFromText('MULTIPOLYGON(((-70.579445 -33.35201,-70.577164 -33.352179,-70.576134 -33.35261,-70.575395 -33.353072,-70.573405 -33.355502,-70.57287 -33.355787,-70.572126 -33.355971,-70.571545 -33.355978,-70.570253 -33.355716,-70.567592 -33.355471,-70.566106 -33.355977,-70.564801 -33.357248,-70.564143 -33.357604,-70.560257 -33.358524,-70.557421 -33.358882,-70.554841 -33.358871,-70.552772 -33.359201,-70.550335 -33.359275,-70.548904 -33.360469,-70.548666 -33.36169,-70.547719 -33.363879,-70.546905 -33.364803,-70.544846 -33.366118,-70.541184 -33.370069,-70.540618 -33.370267,-70.539584 -33.370524,-70.534227 -33.370451,-70.530326 -33.370603,-70.527538 -33.370187,-70.524864 -33.369496,-70.523664 -33.36945,-70.522401 -33.369908,-70.519471 -33.370365,-70.518496 -33.371378,-70.517573 -33.372764,-70.522411 -33.374961,-70.524944 -33.375874,-70.525325 -33.376206,-70.527093 -33.377147,-70.528749 -33.378649,-70.529351 -33.379517,-70.532352 -33.382168,-70.533885 -33.383816,-70.534943 -33.384142,-70.53734 -33.385364,-70.543429 -33.388143,-70.547235 -33.389508,-70.548278 -33.390077,-70.552537 -33.391773,-70.561611 -33.394956,-70.571944 -33.398144,-70.586645 -33.404169,-70.59415 -33.406339,-70.599163 -33.408247,-70.602263 -33.408404,-70.605494 -33.409283,-70.614542 -33.409166,-70.612617 -33.408374,-70.612112 -33.407997,-70.610962 -33.406479,-70.610561 -33.405021,-70.610486 -33.40321,-70.610071 -33.400986,-70.609291 -33.399184,-70.608542 -33.39686,-70.60743 -33.395167,-70.605857 -33.393166,-70.602265 -33.389833,-70.601713 -33.389144,-70.601451 -33.388485,-70.601521 -33.387753,-70.602001 -33.386736,-70.602818 -33.385994,-70.603262 -33.385326,-70.603658 -33.384276,-70.603883 -33.382949,-70.603619 -33.382116,-70.602896 -33.381185,-70.601002 -33.379816,-70.600156 -33.37899,-70.60002 -33.378365,-70.600089 -33.375333,-70.599822 -33.374326,-70.599088 -33.372803,-70.597778 -33.371565,-70.597605 -33.371219,-70.59734 -33.365787,-70.597746 -33.365294,-70.601062 -33.362708,-70.597367 -33.360456,-70.596383 -33.358866,-70.595038 -33.357978,-70.592628 -33.355535,-70.592041 -33.355229,-70.589788 -33.354631,-70.587252 -33.354454,-70.586833 -33.354251,-70.585607 -33.353012,-70.583811 -33.352408,-70.582754 -33.351376,-70.582515 -33.350966,-70.581343 -33.351359,-70.58015 -33.351967,-70.579445 -33.35201)))', 4326));
+
+-- 07-lab2.sql
+-- Laboratorio 2: reglas geoespaciales (F1 a F5). Se ejecuta después de 01..06.
+
+-- F1. Asignación automática de centro: la cobertura que contiene el destino (ST_Contains);
+-- si hay solapamiento, el centro más cercano. Sin cobertura, P2001.
+CREATE PROCEDURE crear_envio(
+    IN p_cliente_id INT, IN p_peso NUMERIC, IN p_volumen NUMERIC, IN p_direccion VARCHAR,
+    IN p_destino geometry, IN p_fecha_compromiso TIMESTAMP, INOUT p_paquete_id INT DEFAULT NULL)
+LANGUAGE plpgsql AS $$
+DECLARE v_centro INT;
+BEGIN
+    SELECT id INTO v_centro FROM centro_distribucion
+     WHERE ST_Contains(cobertura, p_destino)
+     ORDER BY ST_Distance(ubicacion::geography, p_destino::geography), id
+     LIMIT 1;
+    IF v_centro IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = 'P2001', MESSAGE = 'La dirección está fuera de las zonas de cobertura';
+    END IF;
+
+    INSERT INTO paquete (peso, volumen, direccion_destino, ubicacion_destino, fecha_compromiso, cliente_id, centro_id)
+    VALUES (p_peso, p_volumen, p_direccion, p_destino, p_fecha_compromiso, p_cliente_id, v_centro)
+    RETURNING id INTO p_paquete_id;
+    INSERT INTO evento_seguimiento (paquete_id, estado, descripcion)
+    VALUES (p_paquete_id, 'Registrado', 'Paquete registrado y centro asignado automáticamente');
+END $$;
+
+-- El paquete de devolución (Lab 1) se dirige al centro: hereda su punto.
+CREATE FUNCTION completar_destino_devolucion() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.paquete_origen_id IS NOT NULL AND NEW.ubicacion_destino IS NULL THEN
+        SELECT ubicacion INTO NEW.ubicacion_destino FROM centro_distribucion WHERE id = NEW.centro_id;
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER destino_devolucion BEFORE INSERT ON paquete
+FOR EACH ROW EXECUTE FUNCTION completar_destino_devolucion();
+
+CREATE FUNCTION proteger_destino_final() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF OLD.estado IN ('Entregado', 'Devuelto a origen')
+       AND NEW.ubicacion_destino IS DISTINCT FROM OLD.ubicacion_destino THEN
+        RAISE EXCEPTION 'No se puede cambiar el destino de un paquete en estado final' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER destino_final BEFORE UPDATE OF ubicacion_destino ON paquete
+FOR EACH ROW EXECUTE FUNCTION proteger_destino_final();
+
+-- F2. Prueba de entrega: "Entregado" exige el GPS de entrega a 100 m o menos del destino.
+CREATE FUNCTION validar_entrega_gps() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE v_metros NUMERIC;
+BEGIN
+    IF NEW.ubicacion_entrega IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = 'P2002', MESSAGE = 'La entrega requiere la ubicación GPS';
+    END IF;
+    IF NEW.ubicacion_destino IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = 'P2003', MESSAGE = 'El paquete no tiene un destino georreferenciado';
+    END IF;
+    v_metros := ST_Distance(NEW.ubicacion_entrega::geography, NEW.ubicacion_destino::geography);
+    IF v_metros > 100 THEN
+        RAISE EXCEPTION USING ERRCODE = 'P2004',
+            MESSAGE = format('Entrega rechazada: estás a %s m del destino (máximo 100 m)', round(v_metros));
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER entrega_gps BEFORE UPDATE OF estado ON paquete
+FOR EACH ROW WHEN (NEW.estado = 'Entregado' AND OLD.estado IS DISTINCT FROM 'Entregado')
+EXECUTE FUNCTION validar_entrega_gps();
+
+-- El procedimiento del Lab 1 ahora recibe la ubicación de la entrega.
+DROP PROCEDURE registrar_entrega_exitosa(INT, INT);
+CREATE PROCEDURE registrar_entrega_exitosa(p_paquete_id INT, p_ruta_id INT, p_ubicacion geometry)
+LANGUAGE plpgsql AS $$
+DECLARE v_resultado VARCHAR;
+BEGIN
+    PERFORM 1 FROM paquete WHERE id = p_paquete_id FOR UPDATE;
+    SELECT resultado INTO v_resultado FROM ruta_paquete
+     WHERE ruta_id = p_ruta_id AND paquete_id = p_paquete_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Package % is not assigned to route %', p_paquete_id, p_ruta_id USING ERRCODE = 'P0002';
+    END IF;
+    IF v_resultado <> 'Pendiente' THEN
+        RAISE EXCEPTION 'Assignment of package % on route % is already %',
+            p_paquete_id, p_ruta_id, v_resultado USING ERRCODE = '23514';
+    END IF;
+
+    UPDATE ruta_paquete SET resultado = 'Entregado', fecha_resultado = now()
+     WHERE ruta_id = p_ruta_id AND paquete_id = p_paquete_id;
+    UPDATE paquete SET estado = 'Entregado', entregado_at = now(), ubicacion_entrega = p_ubicacion
+     WHERE id = p_paquete_id;
+    INSERT INTO evento_seguimiento (paquete_id, estado, descripcion, fecha)
+    VALUES (p_paquete_id, 'Entregado', 'Entregado al destinatario', clock_timestamp());
+END $$;
+
+-- F3. Rutas equilibradas por zonas. Orden de visita de cada parada dentro de la ruta.
+ALTER TABLE ruta_paquete ADD COLUMN orden INT;
+
+-- El trigger de asignaciones del Lab 1 solo permitía resolverlas: con WHEN se deja
+-- fijar el orden de una asignación pendiente sin relajar el resto de sus reglas.
+DROP TRIGGER coherencia_asignacion ON ruta_paquete;
+CREATE TRIGGER coherencia_asignacion BEFORE INSERT OR DELETE ON ruta_paquete
+FOR EACH ROW EXECUTE FUNCTION proteger_asignacion();
+CREATE TRIGGER coherencia_asignacion_cambio BEFORE UPDATE OF ruta_id, paquete_id, resultado, fecha_resultado ON ruta_paquete
+FOR EACH ROW EXECUTE FUNCTION proteger_asignacion();
+
+--   1. ST_ClusterKMeans (en UTM 19S, para medir en metros) busca k zonas,
+--      k = min(vehículos libres, repartidores libres, paquetes pendientes).
+--   2. KMeans no equilibra tamaños: cada paquete toma la zona más cercana con cupo
+--      (máximo ceil(n/k) paquetes y la capacidad del vehículo). Si solo estorba el cupo
+--      de cantidad, se supera antes que dejar el paquete fuera.
+--   3. Las paradas se ordenan por vecino más cercano desde el centro.
+-- Libre = sin asignaciones pendientes. Errores: P2005, P2006, P2007.
+CREATE PROCEDURE planificar_rutas(IN p_centro_id INT, INOUT p_rutas INT[], INOUT p_sin_asignar INT)
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_origen geometry;
+    v_vehiculos INT[];
+    v_repartidores INT[];
+    v_total INT;
+    v_k INT;
+    v_cupo INT;
+    v_paq RECORD;
+    v_zona RECORD;
+    v_destino_zona INT;
+    v_ids INT[];
+    v_puntos geometry[];
+    v_actual geometry;
+    v_ruta INT;
+BEGIN
+    -- Bloquear el centro serializa los despachos concurrentes.
+    SELECT ubicacion INTO v_origen FROM centro_distribucion WHERE id = p_centro_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'P2005', MESSAGE = 'Centro de distribución inexistente';
+    END IF;
+
+    SELECT array_agg(v.id ORDER BY v.capacidad_peso DESC, v.id) INTO v_vehiculos FROM vehiculo v
+     WHERE v.centro_id = p_centro_id AND NOT EXISTS (
+        SELECT 1 FROM ruta r JOIN ruta_paquete rp ON rp.ruta_id = r.id
+         WHERE r.vehiculo_id = v.id AND rp.resultado = 'Pendiente');
+    SELECT array_agg(d.id ORDER BY d.id) INTO v_repartidores FROM repartidor d
+     WHERE d.centro_id = p_centro_id AND NOT EXISTS (
+        SELECT 1 FROM ruta r JOIN ruta_paquete rp ON rp.ruta_id = r.id
+         WHERE r.repartidor_id = d.id AND rp.resultado = 'Pendiente');
+    IF v_vehiculos IS NULL OR v_repartidores IS NULL OR v_origen IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = 'P2006', MESSAGE = 'No hay vehículos o repartidores disponibles en el centro';
+    END IF;
+
+    CREATE TEMP TABLE _pendiente AS
+    SELECT p.id, p.peso, p.volumen, p.ubicacion_destino AS destino,
+           ST_Transform(p.ubicacion_destino, 32719) AS punto, NULL::INT AS zona
+      FROM paquete p
+     WHERE p.centro_id = p_centro_id AND p.estado IN ('Registrado', 'En centro', 'Reprogramado')
+       AND p.ubicacion_destino IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM ruta_paquete rp WHERE rp.paquete_id = p.id AND rp.resultado = 'Pendiente');
+    SELECT count(*) INTO v_total FROM _pendiente;
+    IF v_total = 0 THEN
+        RAISE EXCEPTION USING ERRCODE = 'P2007', MESSAGE = 'El centro no tiene paquetes pendientes por planificar';
+    END IF;
+    v_k := least(cardinality(v_vehiculos), cardinality(v_repartidores), v_total);
+    v_cupo := ceil(v_total::numeric / v_k);
+
+    -- Las zonas más pesadas reciben los vehículos más grandes.
+    CREATE TEMP TABLE _zona AS
+    WITH agrupado AS (
+        SELECT peso, punto, ST_ClusterKMeans(punto, v_k) OVER () AS grupo FROM _pendiente
+    ), centroide AS (
+        SELECT ST_Centroid(ST_Collect(punto)) AS centro, sum(peso) AS carga FROM agrupado GROUP BY grupo
+    ), numerada AS (
+        SELECT row_number() OVER (ORDER BY carga DESC)::INT AS numero, centro FROM centroide
+    )
+    SELECT n.numero, n.centro, v.id AS vehiculo_id, v_repartidores[n.numero] AS repartidor_id,
+           v.capacidad_peso AS peso_libre, v.capacidad_volumen AS volumen_libre, 0 AS paquetes
+      FROM numerada n JOIN vehiculo v ON v.id = v_vehiculos[n.numero];
+
+    -- Eligen primero los paquetes que más pierden si no quedan en su zona cercana.
+    FOR v_paq IN
+        SELECT p.id, p.peso, p.volumen, p.punto FROM _pendiente p
+         CROSS JOIN LATERAL (
+            SELECT max(d.m) - min(d.m) AS perdida
+              FROM (SELECT ST_Distance(p.punto, z.centro) AS m FROM _zona z ORDER BY 1 LIMIT 2) d) x
+         ORDER BY x.perdida DESC, p.id
+    LOOP
+        v_destino_zona := NULL;
+        SELECT numero INTO v_destino_zona FROM _zona
+         WHERE peso_libre >= v_paq.peso AND volumen_libre >= v_paq.volumen
+         ORDER BY (paquetes >= v_cupo), ST_Distance(centro, v_paq.punto), numero
+         LIMIT 1;
+        IF v_destino_zona IS NOT NULL THEN
+            UPDATE _pendiente SET zona = v_destino_zona WHERE id = v_paq.id;
+            UPDATE _zona SET peso_libre = peso_libre - v_paq.peso, volumen_libre = volumen_libre - v_paq.volumen,
+                             paquetes = paquetes + 1
+             WHERE numero = v_destino_zona;
+        END IF;
+    END LOOP;
+
+    p_rutas := ARRAY[]::INT[];
+    FOR v_zona IN SELECT * FROM _zona WHERE paquetes > 0 ORDER BY numero LOOP
+        v_ids := ARRAY[]::INT[];
+        v_actual := v_origen;
+        v_puntos := ARRAY[v_origen];
+        LOOP
+            SELECT id, destino INTO v_paq FROM _pendiente
+             WHERE zona = v_zona.numero AND NOT (id = ANY (v_ids))
+             ORDER BY ST_Distance(destino::geography, v_actual::geography), id
+             LIMIT 1;
+            EXIT WHEN NOT FOUND;
+            v_ids := v_ids || v_paq.id;
+            v_actual := v_paq.destino;
+            v_puntos := v_puntos || v_paq.destino;
+        END LOOP;
+
+        -- Reutiliza el procedimiento del Lab 1: capacidad, estados y eventos.
+        v_ruta := NULL;
+        CALL asignar_ruta(p_centro_id, v_zona.repartidor_id, v_zona.vehiculo_id, now()::timestamp, v_ids, v_ruta);
+        UPDATE ruta_paquete rp SET orden = o.n
+          FROM unnest(v_ids) WITH ORDINALITY AS o(paquete_id, n)
+         WHERE rp.ruta_id = v_ruta AND rp.paquete_id = o.paquete_id;
+        UPDATE ruta SET trazado = ST_MakeLine(v_puntos) WHERE id = v_ruta;
+        p_rutas := p_rutas || v_ruta;
+    END LOOP;
+
+    SELECT count(*) INTO p_sin_asignar FROM _pendiente WHERE zona IS NULL;
+    DROP TABLE _pendiente, _zona;
+END $$;
+
+-- F5. Intentos de entrega fallidos por comuna, cruzados con ST_Contains.
+CREATE MATERIALIZED VIEW mv_entregas_fallidas_comuna AS
+SELECT c.id AS comuna_id, c.nombre,
+       count(*) FILTER (WHERE rp.resultado = 'Fallido')::INT AS fallidas,
+       count(rp.paquete_id)::INT AS intentos,
+       coalesce(round(100.0 * count(*) FILTER (WHERE rp.resultado = 'Fallido')
+                      / nullif(count(rp.paquete_id), 0), 1), 0) AS tasa_fallo,
+       c.geom
+  FROM comuna c
+  LEFT JOIN (paquete p JOIN ruta_paquete rp ON rp.paquete_id = p.id AND rp.resultado <> 'Pendiente')
+         ON ST_Contains(c.geom, p.ubicacion_destino)
+ GROUP BY c.id, c.nombre, c.geom;
+CREATE UNIQUE INDEX idx_mv_fallidas_comuna ON mv_entregas_fallidas_comuna (comuna_id);
+CREATE INDEX idx_mv_fallidas_geom_gist ON mv_entregas_fallidas_comuna USING GIST (geom);
+
+-- Datos de demostración: dos repartidores y dos vehículos libres para planificar rutas.
+INSERT INTO usuario (nombre, email, rol, keycloak_id) VALUES
+ ('repartidor3', 'repartidor3@grupo5.cl', 'repartidor', '50000000-0000-4000-8000-000000000006'),
+ ('repartidor4', 'repartidor4@grupo5.cl', 'repartidor', '50000000-0000-4000-8000-000000000007');
+INSERT INTO repartidor (usuario_id, centro_id)
+SELECT u.id, c.id FROM usuario u CROSS JOIN centro_distribucion c
+ WHERE u.email IN ('repartidor3@grupo5.cl', 'repartidor4@grupo5.cl') AND c.nombre = 'CD Santiago G5'
+ ORDER BY u.email;
+INSERT INTO vehiculo (patente, capacidad_peso, capacidad_volumen, centro_id)
+SELECT p.patente, 100, 10, c.id FROM centro_distribucion c, (VALUES ('G5-RUTA-2'), ('G5-RUTA-3')) p(patente)
+ WHERE c.nombre = 'CD Santiago G5';
+REFRESH MATERIALIZED VIEW mv_entregas_fallidas_comuna;
 
 COMMIT;
