@@ -2,6 +2,8 @@
 
 Aplicación web y API REST para gestionar la logística de última milla: centros de distribución, paquetes, vehículos, repartidores, rutas de reparto y eventos de seguimiento. Un cliente registra paquetes y consulta su seguimiento, un despachador asigna rutas y controla el desempeño, y un repartidor registra entregas exitosas o fallidas. Las reglas de negocio críticas (capacidad de vehículos, reintentos de entrega, auditoría de cambios de destino) se aplican en la base de datos con procedimientos almacenados y triggers.
 
+Esta versión es el **Laboratorio 2** (extiende el Laboratorio 1 con datos geoespaciales): asignación automática del centro por cobertura, validación de entrega por GPS (100 m), rutas equilibradas con clústeres, seguimiento en tiempo real en GeoJSON y mapa de entregas fallidas por comuna. Ver [Funcionalidades del Laboratorio 2](#funcionalidades-del-laboratorio-2).
+
 ## Arquitectura y tecnologías
 
 ```
@@ -16,7 +18,7 @@ Frontend React (Vite, :5173) / curl
                        | JDBC
                        v
         PostgreSQL + PostGIS (logistica_g5)
-   tablas, procedimientos, triggers, vista materializada,
+   tablas, procedimientos, triggers, vistas materializadas,
    columnas geoespaciales con índices GIST
 ```
 
@@ -31,8 +33,8 @@ Estructura del repositorio:
 | Ruta | Contenido |
 |---|---|
 | `backend/` | Código fuente Spring Boot, `mvnw`, `pom.xml` y `tests/` (pruebas de reglas e integración) |
-| `database/` | Scripts SQL por etapas (`01` esquema con PostGIS, `02` vista materializada, `03` procedimientos, `04` triggers, `05` datos iniciales, `06` comunas) y `dump-demo.sql` |
-| `createDatabase.sql` | Instalación completa: equivale a `database/01` a `06` en una sola transacción |
+| `database/` | Scripts SQL por etapas (`01` esquema con PostGIS, `02` vista materializada, `03` procedimientos, `04` triggers, `05` datos iniciales, `06` comunas, `07` reglas geoespaciales del Lab 2) y `dump-demo.sql` |
+| `createDatabase.sql` | Instalación completa: equivale a `database/01` a `07` en una sola transacción |
 | `docker-compose.yml` | PostgreSQL con PostGIS y Keycloak con el realm importado |
 | `frontend/` | Aplicación web React + Vite (`src/`, `design/` con el sistema de diseño, `tokens/`, `.env.example`) |
 | `keycloak/` | Export del realm (`logistica-g5-realm.json`) y script para Windows (`start-keycloak.ps1`) |
@@ -47,7 +49,7 @@ La API permite el origen del frontend mediante la variable `CORS_ORIGINS` (por d
 | Docker con Compose v2 (`docker compose`) | Cualquier versión reciente | PostgreSQL con PostGIS y Keycloak (no se necesita instalar PostgreSQL ni `psql`: vienen en el contenedor) |
 | `curl` | Cualquiera | Verificación rápida |
 | Node.js | 18, 20 o 22 y superiores (el campo `engines` de Vite 6 exige `^18 || ^20 || >=22`); verificado con 25 | Ejecutar y compilar el frontend (incluye `npm`) |
-| Python 3 | 3.8 o superior | Solo para las pruebas `backend/tests/verify_api.py` y `concurrencia.py` |
+| Python 3 | 3.8 o superior | Solo para las pruebas `verify_api.py`, `verify_lab2.py` y `concurrencia.py` de `backend/tests` |
 
 Puertos usados por defecto: PostgreSQL 5432, backend 8080, Keycloak 8081, frontend 5173 (los dos primeros del contenedor se pueden cambiar con `DB_PORT` y `KC_PORT`, paso 2).
 
@@ -56,8 +58,8 @@ Puertos usados por defecto: PostgreSQL 5432, backend 8080, Keycloak 8081, fronte
 ### 1. Clonar el repositorio
 
 ```bash
-git clone https://github.com/bbastias7/Laboratorio-1-BDA.git
-cd Laboratorio-1-BDA
+git clone https://github.com/bbastias7/Laboratorio-2-BDA.git
+cd Laboratorio-2-BDA
 ```
 
 ### 2. Levantar PostgreSQL con PostGIS y Keycloak
@@ -77,7 +79,7 @@ docker compose up -d
 
 Se usa `imresamu/postgis` y no `postgis/postgis` porque esta última solo publica imágenes `amd64`; la primera es multiarquitectura (`amd64` y `arm64`) y funciona igual en Apple Silicon, Windows y Linux. Ambas incluyen la misma extensión PostGIS.
 
-**Carga automática de la base.** Al iniciar con un volumen vacío, PostgreSQL ejecuta `createDatabase.sql` (montado en `docker-entrypoint-initdb.d`) con `ON_ERROR_STOP=1`: instala la extensión `postgis`, crea las tablas, la vista materializada, los procedimientos y los triggers, y carga los datos de demostración (5 perfiles de usuario, 3 centros de distribución con su cobertura, 2 repartidores, 1 vehículo, 23 paquetes con destino georreferenciado y 35 comunas). **Este script se ejecuta solo la primera vez**: si cambia los scripts SQL o quiere volver al estado inicial, elimine también el volumen y vuelva a levantar:
+**Carga automática de la base.** Al iniciar con un volumen vacío, PostgreSQL ejecuta `createDatabase.sql` (montado en `docker-entrypoint-initdb.d`) con `ON_ERROR_STOP=1`: instala la extensión `postgis`, crea las tablas, las vistas materializadas, los procedimientos y los triggers, y carga los datos de demostración (7 perfiles de usuario, 3 centros de distribución con su cobertura, 4 repartidores, 3 vehículos, 23 paquetes con destino georreferenciado y 35 comunas). **Este script se ejecuta solo la primera vez**: si cambia los scripts SQL o quiere volver al estado inicial, elimine también el volumen y vuelva a levantar:
 
 ```bash
 docker compose down -v
@@ -134,6 +136,13 @@ docker compose cp backend/tests/reglas.sql db:/tmp/reglas.sql
 docker compose exec -T db psql -U logistica -d logistica_g5 -f /tmp/reglas.sql
 ```
 
+Las reglas del Laboratorio 2 (cobertura, GPS a 100 m, rutas equilibradas y reporte por comuna) deben terminar con `Pruebas de reglas Lab 2 aprobadas`. Ejecútelas sobre la base recién instalada:
+
+```bash
+docker compose cp backend/tests/reglas-lab2.sql db:/tmp/reglas-lab2.sql
+docker compose exec -T db psql -U logistica -d logistica_g5 -f /tmp/reglas-lab2.sql
+```
+
 `createDatabase.sql` solo debe ejecutarse sobre una base vacía, y ya lo hace el contenedor al iniciar.
 
 ### Alternativa: restaurar el dump de demostración
@@ -153,7 +162,7 @@ Para usarla desde el backend, defina `DB_NAME=logistica_demo` (paso 5). El dump 
 Comprobación de la restauración:
 
 ```sql
-SELECT count(*) FROM usuario;              -- 5
+SELECT count(*) FROM usuario;              -- 7
 SELECT count(*) FROM centro_distribucion;  -- 3
 SELECT count(*) FROM paquete;              -- 23
 SELECT count(*) FROM comuna;               -- 35
@@ -170,7 +179,7 @@ docker compose exec keycloak /opt/keycloak/bin/kcadm.sh update realms/logistica-
 
 (Los mismos dos comandos sirven en PowerShell.) El ajuste se guarda en el contenedor: si lo recrea, repítalo. En la verificación de este laboratorio (Docker Desktop en macOS) no fue necesario.
 
-**Si ya había importado una versión anterior del realm**, Keycloak no vuelve a importarlo: recree el contenedor con `docker compose rm -sf keycloak` y luego `docker compose up -d` (los datos de la base no se tocan). La consola de administración de Keycloak está en `http://localhost:8081` (usuario `admin`, contraseña `admin`, definidos en `docker-compose.yml`).
+**Si ya había importado una versión anterior del realm** (por ejemplo la del Laboratorio 1, sin `repartidor3` y `repartidor4`), Keycloak no vuelve a importarlo: recree el contenedor con `docker compose rm -sf keycloak` y luego `docker compose up -d` (los datos de la base no se tocan). La consola de administración de Keycloak está en `http://localhost:8081` (usuario `admin`, contraseña `admin`, definidos en `docker-compose.yml`).
 
 Alternativa en Windows sin Docker para Keycloak: `keycloak/start-keycloak.ps1` importa el realm y lo inicia en el puerto 8081 desde una distribución local, que por defecto debe estar en `..\..\Herramientas\keycloak-26.6.1` relativo a la carpeta `keycloak/` (parámetro `-KeycloakHome` para otra ruta, `-Port` para otro puerto). La base de datos sigue levantándose con `docker compose up -d db`.
 
@@ -305,9 +314,9 @@ Al abrir `http://localhost:5173` se ve la página de inicio con el campo de cód
 
 | Usuario de prueba | Qué puede hacer |
 |---|---|
-| `cliente1@grupo5.cl`, `cliente2@grupo5.cl` | Ver sus envíos, crear un envío y copiar su código, cambiar la dirección de destino (bloqueado en estados finales) y rastrear sus propios paquetes |
-| `repartidor1@grupo5.cl`, `repartidor2@grupo5.cl` | Ver sus entregas agrupadas por ruta, marcar una entrega como realizada o registrar una entrega fallida (con motivo), y ver sus rutas |
-| `despachador@grupo5.cl` | Panel de operación, mapa de comunas, coberturas y centros («Mapa»), asignar una ruta con control de capacidad, mantenedores de usuarios, centros, vehículos, repartidores, rutas, asignaciones, eventos y paquetes, auditoría de solo lectura, y reportes de rendimiento con alertas bajo el umbral y refresco de la vista materializada |
+| `cliente1@grupo5.cl`, `cliente2@grupo5.cl` | Ver sus envíos (los datos de demostración son de `cliente1`), crear un envío marcando el destino en el mapa y copiar su código, cambiar la dirección de destino (bloqueado en estados finales) y rastrear sus propios paquetes |
+| `repartidor1@grupo5.cl` a `repartidor4@grupo5.cl` | Ver sus entregas por ruta, ver la ruta en el mapa, reportar la posición del vehículo, marcar una entrega (con GPS a menos de 100 m) o registrar una fallida |
+| `despachador@grupo5.cl` | Panel de operación, mapa de comunas, coberturas y centros («Mapa»), generar y seguir rutas («Rutas en mapa»), mapa de entregas fallidas en «Reportes», asignar una ruta con control de capacidad, mantenedores de usuarios, centros, vehículos, repartidores, rutas, asignaciones, eventos y paquetes, auditoría de solo lectura, y reportes de rendimiento con alertas bajo el umbral y refresco de la vista materializada |
 
 En los mantenedores del despachador cada tabla se pagina en el servidor (15 registros por página, con «Anterior», «Siguiente» y «Página X de Y») y ofrece los filtros del recurso: por ejemplo, rol y búsqueda por nombre o correo en usuarios; estado, centro y búsqueda por código o destino en paquetes; centro y repartidor en rutas. Los filtros y la búsqueda se aplican en la base de datos y el contador muestra el total filtrado.
 
@@ -322,6 +331,8 @@ Definidos en el realm y enlazados por `sub` a los perfiles creados por `createDa
 | `despachador@grupo5.cl` | despachador |
 | `repartidor1@grupo5.cl` | repartidor |
 | `repartidor2@grupo5.cl` | repartidor |
+| `repartidor3@grupo5.cl` | repartidor |
+| `repartidor4@grupo5.cl` | repartidor |
 | `cliente1@grupo5.cl` | cliente |
 | `cliente2@grupo5.cl` | cliente |
 
@@ -360,6 +371,101 @@ Entrada de un punto GeoJSON: `ST_SetSRID(ST_GeomFromGeoJSON(?), 4326)`; salida: 
 
 **Origen de las comunas** (`database/06-comunas.sql`): Biblioteca del Congreso Nacional de Chile (BCN), «División comunal» (`comunas_final`, shapefile). Se filtraron las comunas de la provincia de Santiago más Padre Hurtado, San Bernardo y Calera de Tango, se simplificaron los bordes a 10 m y se transformaron a EPSG:4326. Son datos **referenciales**, no límites oficiales para fines legales o catastrales. Las coordenadas de centros y paquetes del seed son datos de demostración.
 
+## Funcionalidades del Laboratorio 2
+
+Todas las coordenadas son GeoJSON `[lng, lat]`. Los ejemplos son de una ejecución real sobre una base recién instalada; identificadores, códigos y fechas varían. Cada `TOKEN` corresponde al usuario indicado (paso 8).
+
+### 1. Centro asignado por cobertura (`crear_envio`)
+
+El procedimiento busca con `ST_Contains` el centro cuya cobertura contiene el destino. (`cliente1@grupo5.cl`)
+
+```bash
+curl -s -X POST http://localhost:8080/api/paquete \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"peso":2.5,"volumen":0.4,"direccionDestino":"Av. Providencia 1234, Santiago","ubicacionDestino":{"type":"Point","coordinates":[-70.62,-33.43]},"fechaCompromiso":"2027-03-10T18:00:00"}'
+```
+
+```json
+{"paqueteId":24,"usuarioClienteId":4,"centroDistId":1,"paqueteOrigenId":null,"codigo":"G5-f9d96cac7a454866bd442f7d2302b69b","estado":"Registrado","peso":2.5,"volumen":0.4,"direccionDestino":"Av. Providencia 1234, Santiago","intentos":0,"fechaCompromiso":"2027-03-10T18:00:00","despachadoAt":null,"entregadoAt":null,"fechaReprogramada":null}
+```
+
+Estado 201. Fuera de cobertura (por ejemplo `[-70.0,-33.0]`) responde 422 `{"error":"La dirección está fuera de las zonas de cobertura"}`. Un despachador debe enviar además `usuarioClienteId`.
+
+### 2. Entrega validada por GPS (trigger `validar_entrega_gps`)
+
+Un trigger impide pasar a `Entregado` sin ubicación o a más de 100 m del destino (`ST_Distance` sobre `geography`). (repartidor de la ruta)
+
+```bash
+curl -s -X PATCH http://localhost:8080/api/paquete/24/entregado \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"rutaId":13,"ubicacion":{"type":"Point","coordinates":[-70.62,-33.4296]}}'
+```
+
+Estado 200 con el paquete en `Entregado`. Desde `[-70.65,-33.445]` responde 422 `{"error":"Entrega rechazada: estás a 3248 m del destino (máximo 100 m)"}`. El mantenedor de asignaciones del despachador ya no puede marcar `Entregado` (422): la entrega la registra el repartidor.
+
+### 3. Rutas equilibradas (`planificar_rutas`, `ST_ClusterKMeans`)
+
+Agrupa los paquetes pendientes del centro en una ruta por vehículo libre, respetando peso y volumen. (`despachador@grupo5.cl`)
+
+```bash
+curl -s -X POST http://localhost:8080/api/ruta/optimizar \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"centroDistId":1}'
+```
+
+```json
+{"sinAsignar":0,"type":"FeatureCollection","features":[
+  {"type":"Feature","geometry":{"type":"LineString","coordinates":[[-70.65,-33.445],[-70.62,-33.43],"..."]},
+   "properties":{"tipo":"ruta","rutaId":13,"patente":"G5-RUTA-2","repartidor":"repartidor3","distanciaMetros":8894}},
+  {"type":"Feature","geometry":{"type":"Point","coordinates":[-70.6075,-33.4225]},
+   "properties":{"tipo":"parada","orden":3,"codigo":"G5-GEO-01","rutaId":13,"direccion":"Av. Providencia 2124, Providencia"}}
+]}
+```
+
+Estado 201. `sinAsignar` cuenta los paquetes que no cupieron. Responde 409 si no quedan paquetes pendientes o vehículos y repartidores libres.
+
+### 4. Seguimiento en tiempo real
+
+El repartidor reporta la posición de su vehículo:
+
+```bash
+curl -i -X POST http://localhost:8080/api/vehiculos/2/posicion \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"ubicacion":{"type":"Point","coordinates":[-70.65,-33.445]}}'
+# HTTP/1.1 201 (sin cuerpo)
+```
+
+El despachador (o el repartidor de la ruta) consulta la ruta restante; la aplicación web la refresca cada 10 segundos:
+
+```bash
+curl -s http://localhost:8080/api/ruta/13/seguimiento -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{"type":"FeatureCollection","distanciaRestanteMetros":8894,"features":[
+  {"type":"Feature","geometry":{"type":"Point","coordinates":[-70.65,-33.445]},"properties":{"tipo":"vehiculo"}},
+  {"type":"Feature","geometry":{"type":"LineString","coordinates":[[-70.65,-33.445],[-70.62,-33.43],"..."]},"properties":{"tipo":"restante","distanciaMetros":8894}},
+  {"type":"Feature","geometry":{"type":"Point","coordinates":[-70.62,-33.43]},"properties":{"tipo":"parada","orden":1,"codigo":"G5-f9d96cac7a454866bd442f7d2302b69b","direccion":"Av. Providencia 1234, Santiago","paqueteId":24,"distanciaMetros":3248}}
+]}
+```
+
+Las distancias son en línea recta entre paradas (no siguen la red de calles).
+
+### 5. Entregas fallidas por comuna (`mv_entregas_fallidas_comuna`)
+
+Vista materializada con índice GIST; se actualiza con `POST /reportes/refrescar` o el refresco diario. (`despachador@grupo5.cl`)
+
+```bash
+curl -s -X POST http://localhost:8080/api/reportes/refrescar -H "Authorization: Bearer $TOKEN"
+curl -s http://localhost:8080/api/reportes/entregas-fallidas -H "Authorization: Bearer $TOKEN"
+```
+
+Devuelve una `FeatureCollection` con un `MultiPolygon` por comuna y las propiedades `comuna`, `fallidas`, `intentos` y `tasaFallo` (%).
+
+### Limitaciones
+
+- El cambio de dirección desde la web no pide un punto nuevo: se conserva la ubicación anterior. Por API puede enviarse `ubicacionDestino` en `PATCH /paquete/{id}/direccion`.
+- En computadores sin GPS, la posición del repartidor se marca haciendo clic en el mapa.
+
 ## Documentación de la API
 
 URL base: `http://localhost:8080/api`. Todas las rutas requieren el encabezado `Authorization: Bearer <token>`, salvo `POST /auth/registro`, que es público. Los cuerpos y respuestas son JSON; las fechas usan formato ISO local (`2026-11-10T18:00:00`, zona `America/Santiago`).
@@ -372,12 +478,16 @@ URL base: `http://localhost:8080/api`. Todas las rutas requieren el encabezado `
 | GET | `/auth/me` | autenticado | Perfil del usuario del token |
 | GET | `/paquete` | autenticado | Lista paquetes visibles para el rol. Filtros opcionales `estado`, `centroId`, `q` (código o dirección); paginable |
 | GET | `/paquete/{id}` | autenticado | Detalle de un paquete visible |
-| POST | `/paquete` | cliente, despachador | Registra un paquete (estado inicial `Registrado`; el código lo genera la base) |
+| POST | `/paquete` | cliente, despachador | Registra un paquete; el centro se asigna según la cobertura que contiene `ubicacionDestino` |
 | PUT | `/paquete/{id}` | despachador | Actualiza un paquete |
 | DELETE | `/paquete/{id}` | despachador | Elimina un paquete |
 | PATCH | `/paquete/{id}/direccion` | cliente, despachador | Cambia la dirección de destino (queda auditada) |
 | POST | `/paquete/{id}/entrega-fallida` | repartidor | Registra un intento fallido (procedimiento `registrar_entrega_fallida`) |
-| PATCH | `/paquete/{id}/entregado` | repartidor | Registra la entrega exitosa |
+| PATCH | `/paquete/{id}/entregado` | repartidor | Registra la entrega si `ubicacion` está a 100 m o menos del destino |
+| POST | `/ruta/optimizar` | despachador | Genera rutas equilibradas por vehículo (procedimiento `planificar_rutas`) |
+| GET | `/ruta/{id}/seguimiento` | despachador, repartidor | GeoJSON: vehículo, paradas pendientes, ruta restante y distancia |
+| POST | `/vehiculos/{id}/posicion` | repartidor | Registra la posición GPS de su vehículo |
+| GET | `/reportes/entregas-fallidas` | despachador | GeoJSON de comunas con intentos fallidos y tasa de fallo |
 | GET | `/tracking/{codigo}` | autenticado | Línea de tiempo del paquete por código de seguimiento |
 | GET | `/ruta`, `/ruta/{id}` | despachador, repartidor | Lista o detalle de rutas visibles |
 | POST | `/ruta/asignar` | despachador | Crea una ruta y asigna paquetes (procedimiento `asignar_ruta`) |
@@ -463,19 +573,7 @@ Respuestas: 400 si falta o sobra `password`/`keycloakId`, el rol no es `cliente`
 
 `PUT /api/usuarios/{id}` mantiene la cuenta al día: si cambian el nombre o el correo, se actualiza el usuario de Keycloak (el correo es también el nombre de usuario); si cambia el rol, se reemplaza el rol de realm (se quita el anterior y se agrega el nuevo). Primero se modifica Keycloak y después la base; si la base falla, se revierte Keycloak. `keycloakId` no se puede modificar. `DELETE /api/usuarios/{id}` elimina el perfil y después la cuenta de Keycloak; si este último paso falla, el servidor lo registra como advertencia y igualmente responde 204. Si el usuario tiene registros asociados, el borrado responde 409 y no toca Keycloak. Por seguridad, un despachador no puede eliminar su propia cuenta ni cambiar su propio rol (409).
 
-**Registrar un paquete** (`cliente1@grupo5.cl`):
-
-```bash
-curl -s -X POST http://localhost:8080/api/paquete \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"centroDistId":1,"peso":2.5,"volumen":0.4,"direccionDestino":"Av. Providencia 1234, Santiago","fechaCompromiso":"2026-11-10T18:00:00"}'
-```
-
-```json
-{"paqueteId":6,"usuarioClienteId":4,"centroDistId":1,"paqueteOrigenId":null,"codigo":"G5-6a43783816fa4e8dbc5cd6b1091cd166","estado":"Registrado","peso":2.5,"volumen":0.4,"direccionDestino":"Av. Providencia 1234, Santiago","intentos":0,"fechaCompromiso":"2026-11-10T18:00:00","despachadoAt":null,"entregadoAt":null,"fechaReprogramada":null}
-```
-
-Estado 201. Un despachador debe indicar además `usuarioClienteId`. Los campos `peso`, `volumen`, `direccionDestino`, `fechaCompromiso` y `centroDistId` son obligatorios.
+**Registrar un paquete**: ver [Funcionalidades del Laboratorio 2](#funcionalidades-del-laboratorio-2).
 
 **Asignar una ruta** (`despachador@grupo5.cl`). `fecha` es opcional (por defecto, ahora). La operación es atómica: si falla la capacidad del vehículo o un paquete no está asignable, no se crea nada.
 
@@ -512,16 +610,6 @@ curl -s -X POST http://localhost:8080/api/paquete/6/entrega-fallida \
 ```json
 {"paqueteId":6,"usuarioClienteId":4,"centroDistId":1,"paqueteOrigenId":null,"codigo":"G5-6a43783816fa4e8dbc5cd6b1091cd166","estado":"Reprogramado","peso":2.50,"volumen":0.40,"direccionDestino":"Av. Apoquindo 4500, Las Condes","intentos":1,"fechaCompromiso":"2026-11-10T18:00:00","despachadoAt":"2026-10-31T17:59:36.574904","entregadoAt":null,"fechaReprogramada":"2026-11-01T17:59:44.6196"}
 ```
-
-**Entrega exitosa** (`repartidor1@grupo5.cl`):
-
-```bash
-curl -s -X PATCH http://localhost:8080/api/paquete/7/entregado \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"rutaId":7}'
-```
-
-Devuelve el paquete con `"estado":"Entregado"` y `entregadoAt` completado.
 
 **Seguimiento por código** (cualquier usuario autenticado con acceso al paquete):
 
@@ -610,6 +698,10 @@ Todos los errores tienen la forma `{"error": "mensaje"}`.
 | Integridad adicional | Triggers `perfil_repartidor`, `perfil_usuario`, `proteger_ciclo`, `coherencia_ruta`, `capacidad_modificada`, `coherencia_asignacion` | `database/04-triggers.sql` |
 | Vista materializada de rendimiento | `mv_rendimiento_entregas` (índice único `idx_mv_rendimiento_centro_repartidor`) y función `refrescar_mv_rendimiento()` (`REFRESH ... CONCURRENTLY`) | `database/02-materialViews.sql` |
 | Refresco programado | `@Scheduled` diario a las 03:00 (`America/Santiago`) en `ReporteService`; se cambia con `REFRESH_CRON` | `backend/.../services/ReporteService.java` |
+| Lab 2: alta de envío con centro por cobertura | `crear_envio` | `database/07-lab2.sql` |
+| Lab 2: bloqueo de entrega a más de 100 m | `validar_entrega_gps()` (trigger sobre `paquete`) | `database/07-lab2.sql` |
+| Lab 2: rutas equilibradas | `planificar_rutas` (`ST_ClusterKMeans`) | `database/07-lab2.sql` |
+| Lab 2: entregas fallidas por comuna | `mv_entregas_fallidas_comuna` | `database/07-lab2.sql` |
 | Índices | `idx_paquete_codigo` (HASH), `idx_paquete_estado`, `idx_evento_seguimiento_paquete_fecha`, `uq_ruta_paquete_pendiente` | `database/01-dbCreate.sql` |
 
 ## Pruebas
@@ -635,7 +727,15 @@ python3 verify_api.py
 
 Incluyen la paginación y los filtros de todos los listados y el registro de clientes (la cuenta de prueba se elimina al terminar).
 
-Resultado esperado: `Integración HTTP aprobada: 183 respuestas verificadas; JWT reales, RBAC, CRUD y procedimientos.`
+Resultado esperado: `Integración HTTP aprobada: 185 respuestas verificadas; JWT reales, RBAC, CRUD y procedimientos.`
+
+Pruebas HTTP de las cinco funcionalidades del Lab 2 (también sobre una base recién instalada):
+
+```bash
+python3 backend/tests/verify_lab2.py
+```
+
+Resultado esperado: `Pruebas HTTP del Lab 2 aprobadas`.
 
 Pruebas de concurrencia (`backend/tests/concurrencia.py`): una edición del paquete simultánea con su entrega, y dos asignaciones simultáneas a una ruta con capacidad para una sola. Requieren `psql` en el `PATH` (o `PSQL_BIN`), Keycloak y el backend en ejecución, y crean datos, por lo que deben usarse solo en una base de pruebas:
 
