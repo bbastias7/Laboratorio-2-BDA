@@ -1,4 +1,4 @@
--- Esquema de integración del backend. Ejecutar sobre una base de desarrollo vacía.
+-- Base schema. Runs on an empty database, before the other scripts of this folder.
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS postgis;
 
@@ -80,6 +80,7 @@ CREATE TABLE ruta_paquete (
     fecha_resultado TIMESTAMPTZ,
     posicion_intento geometry(Point, 4326),
     motivo_fallo VARCHAR(255),
+    orden INTEGER, -- stop order within the route
     PRIMARY KEY (ruta_id, paquete_id),
     CHECK ((resultado = 'Pendiente') = (fecha_resultado IS NULL)),
     CHECK (posicion_intento IS NULL OR (NOT ST_IsEmpty(posicion_intento) AND ST_X(posicion_intento) BETWEEN -180 AND 180 AND ST_Y(posicion_intento) BETWEEN -90 AND 90)),

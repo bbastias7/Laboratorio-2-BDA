@@ -1,5 +1,7 @@
 services:
   db:
+    # The official PostGIS image ships amd64 only; Apple Silicon runs it emulated.
+    platform: linux/amd64
     image: postgis/postgis:17-3.5
     environment:
       POSTGRES_DB: logistica_lab2
@@ -9,9 +11,12 @@ services:
       - "127.0.0.1:${DB_PORT:-55432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./01-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
-      - ./02-seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
-      - ./03-reporte-fallos.sql:/docker-entrypoint-initdb.d/03-reporte-fallos.sql:ro
+      # Scripts run in file name order, only when the volume is empty.
+      - ./database/01-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./database/02-rutas.sql:/docker-entrypoint-initdb.d/02-rutas.sql:ro
+      - ./database/03-comunas.sql:/docker-entrypoint-initdb.d/03-comunas.sql:ro
+      - ./database/04-seed.sql:/docker-entrypoint-initdb.d/04-seed.sql:ro
+      - ./database/05-reporte-fallos.sql:/docker-entrypoint-initdb.d/05-reporte-fallos.sql:ro
     healthcheck:
       test:
         - CMD-SHELL
@@ -28,7 +33,7 @@ services:
     ports:
       - "127.0.0.1:${KEYCLOAK_PORT:-8081}:8080"
     volumes:
-      - ./logistica-lab2-realm.json:/opt/keycloak/data/import/logistica-lab2-realm.json:ro
+      - ./keycloak/logistica-lab2-realm.json:/opt/keycloak/data/import/logistica-lab2-realm.json:ro
     healthcheck:
       test:
         - CMD

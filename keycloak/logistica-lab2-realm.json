@@ -94,6 +94,44 @@
       "lastName": "Dos",
       "email": "cliente2@lab2.test",
       "enabled": true
+    },
+    {
+      "realmRoles": [
+        "repartidor"
+      ],
+      "username": "repartidor3@lab2.test",
+      "credentials": [
+        {
+          "value": "Lab2Demo2026!",
+          "type": "password",
+          "temporary": false
+        }
+      ],
+      "firstName": "Repartidor",
+      "emailVerified": true,
+      "id": "52000000-0000-4000-8000-000000000006",
+      "lastName": "Tres",
+      "email": "repartidor3@lab2.test",
+      "enabled": true
+    },
+    {
+      "realmRoles": [
+        "repartidor"
+      ],
+      "username": "repartidor4@lab2.test",
+      "credentials": [
+        {
+          "value": "Lab2Demo2026!",
+          "type": "password",
+          "temporary": false
+        }
+      ],
+      "firstName": "Repartidor",
+      "emailVerified": true,
+      "id": "52000000-0000-4000-8000-000000000007",
+      "lastName": "Cuatro",
+      "email": "repartidor4@lab2.test",
+      "enabled": true
     }
   ],
   "loginWithEmailAllowed": true,
