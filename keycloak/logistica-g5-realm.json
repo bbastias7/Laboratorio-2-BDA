@@ -218,6 +218,46 @@
       ]
     },
     {
+      "id": "50000000-0000-4000-8000-000000000006",
+      "username": "repartidor3@grupo5.cl",
+      "email": "repartidor3@grupo5.cl",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Repartidor 3",
+      "lastName": "Grupo5",
+      "requiredActions": [],
+      "realmRoles": [
+        "repartidor"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "Grupo5Demo!",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "50000000-0000-4000-8000-000000000007",
+      "username": "repartidor4@grupo5.cl",
+      "email": "repartidor4@grupo5.cl",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Repartidor 4",
+      "lastName": "Grupo5",
+      "requiredActions": [],
+      "realmRoles": [
+        "repartidor"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "Grupo5Demo!",
+          "temporary": false
+        }
+      ]
+    },
+    {
       "username": "service-account-logistica-admin",
       "enabled": true,
       "serviceAccountClientId": "logistica-admin",
