@@ -76,7 +76,8 @@ public class PaqueteController {
     public ResponseEntity<PaqueteEntity> cambiarDireccion(@PathVariable Integer id,
                                                           @Valid @RequestBody DireccionRequest req,
                                                           @AuthenticationPrincipal Jwt jwt) {
-        return ResponseEntity.ok(paqueteService.cambiarDireccion(id, req.direccionDestino(), AuthUser.from(jwt)));
+        return ResponseEntity.ok(paqueteService.cambiarDireccion(id, req.direccionDestino(),
+                req.ubicacionDestino(), AuthUser.from(jwt)));
     }
 
     @PostMapping("/paquete/{id}/entrega-fallida")
@@ -92,7 +93,8 @@ public class PaqueteController {
     public ResponseEntity<PaqueteEntity> entregado(@PathVariable Integer id,
                                                    @Valid @RequestBody EntregadoRequest req,
                                                    @AuthenticationPrincipal Jwt jwt) {
-        return ResponseEntity.ok(paqueteService.registrarEntregado(id, req.rutaId(), AuthUser.from(jwt)));
+        return ResponseEntity.ok(paqueteService.registrarEntregado(id, req.rutaId(), req.ubicacion(),
+                AuthUser.from(jwt)));
     }
     @GetMapping("/tracking/{codigo}")
     public ResponseEntity<TrackingResponse> rastrear(

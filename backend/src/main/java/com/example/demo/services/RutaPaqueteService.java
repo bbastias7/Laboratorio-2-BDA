@@ -48,7 +48,7 @@ public class RutaPaqueteService {
         findById(asignacion.getRutaId(), asignacion.getPaqueteId());
         switch (Objects.toString(asignacion.getResultado(), "")) {
             case "Entregado" -> paqueteRepository.registrarExitosa(
-                    asignacion.getPaqueteId(), asignacion.getRutaId());
+                    asignacion.getPaqueteId(), asignacion.getRutaId(), null);
             case "Fallido" -> paqueteRepository.registrarFallida(
                     asignacion.getPaqueteId(), asignacion.getRutaId(), "Resultado administrativo");
             default -> throw new IllegalArgumentException(

@@ -2,6 +2,7 @@ package com.example.demo.repositories;
 
 import com.example.demo.dto.Pagina;
 import com.example.demo.entities.PaqueteEntity;
+import com.example.demo.geo.GeoJson;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -30,7 +31,8 @@ public class PaqueteRepository {
             rs.getObject("fecha_compromiso", LocalDateTime.class),
             rs.getObject("despachado_at", LocalDateTime.class),
             rs.getObject("entregado_at", LocalDateTime.class),
-            rs.getObject("fecha_reprogramada", LocalDateTime.class)
+            rs.getObject("fecha_reprogramada", LocalDateTime.class),
+            null
     );
 
     private static final String PAQUETE_SELECT =
@@ -222,8 +224,23 @@ public class PaqueteRepository {
         });
     }
 
-    public void registrarExitosa(int paqueteId, int rutaId) {
-        jdbcTemplate.update("CALL registrar_entrega_exitosa(?, ?)", paqueteId, rutaId);
+    public void registrarExitosa(int paqueteId, int rutaId, String puntoGeoJson) {
+        jdbcTemplate.update("CALL registrar_entrega_exitosa(?, ?, " + GeoJson.GEOM_FROM_GEOJSON + ")",
+                paqueteId, rutaId, puntoGeoJson);
+    }
+
+    /** F1: the procedure picks the center whose coverage contains the destination. */
+    public int crearEnvio(PaqueteEntity p, String puntoGeoJson) {
+        Integer id = jdbcTemplate.queryForObject(
+                "CALL crear_envio(?, ?, ?, ?, " + GeoJson.GEOM_FROM_GEOJSON + ", ?, NULL)", Integer.class,
+                p.getUsuarioClienteId(), p.getPeso(), p.getVolumen(), p.getDireccionDestino(), puntoGeoJson,
+                p.getFechaCompromiso());
+        return java.util.Objects.requireNonNull(id, "crear_envio no devolvió el ID");
+    }
+
+    public void updateUbicacionDestino(Integer paqueteId, String puntoGeoJson) {
+        jdbcTemplate.update("UPDATE paquete SET ubicacion_destino = " + GeoJson.GEOM_FROM_GEOJSON + " WHERE id = ?",
+                puntoGeoJson, paqueteId);
     }
 
 }

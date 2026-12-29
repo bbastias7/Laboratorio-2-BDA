@@ -117,7 +117,9 @@ public class ApiExceptionHandler {
         }
         return switch (state) {
             case "23514", "23505", "23503", "P0001" -> body(HttpStatus.CONFLICT, cleanMessage(sql));
-            case "P0002" -> body(HttpStatus.NOT_FOUND, cleanMessage(sql));
+            case "P2001", "P2002", "P2003", "P2004" -> body(HttpStatus.UNPROCESSABLE_ENTITY, cleanMessage(sql));
+            case "P2006", "P2007" -> body(HttpStatus.CONFLICT, cleanMessage(sql));
+            case "P0002", "P2005" -> body(HttpStatus.NOT_FOUND, cleanMessage(sql));
             case "23502", "22P02" -> body(HttpStatus.BAD_REQUEST, cleanMessage(sql));
             default -> {
                 log.error("Unmapped SQLSTATE {}", state, original);

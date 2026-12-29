@@ -23,9 +23,14 @@ public final class Dtos {
 
     public record EntregaFallidaRequest(@NotNull Integer rutaId, String motivo) {}
 
-    public record EntregadoRequest(@NotNull Integer rutaId) {}
+    /** ubicacion: GeoJSON Point with the GPS position of the delivery. */
+    public record EntregadoRequest(@NotNull Integer rutaId, Object ubicacion) {}
 
-    public record DireccionRequest(@NotBlank @Size(max=255) String direccionDestino) {}
+    public record OptimizarRequest(@NotNull Integer centroDistId) {}
+
+    public record PosicionRequest(@NotNull Object ubicacion) {}
+
+    public record DireccionRequest(@NotBlank @Size(max=255) String direccionDestino, Object ubicacionDestino) {}
 
     /** Public self-registration: the role is always cliente, so it is deliberately not part of the request. */
     public record RegistroRequest(

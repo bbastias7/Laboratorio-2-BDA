@@ -8,6 +8,7 @@ import com.example.demo.entities.EventoSeguimientoEntity;
 import com.example.demo.repositories.EventoSeguimientoRepository;
 import com.example.demo.repositories.PaqueteRepository;
 import com.example.demo.config.AuthUser;
+import com.example.demo.geo.GeoJson;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -79,32 +80,20 @@ public class PaqueteService {
         } else if (p.getUsuarioClienteId() == null) {
             throw new IllegalArgumentException("usuarioClienteId es obligatorio");
         }
-        if (p.getCentroDistId() == null) {
-            throw new IllegalArgumentException("centroDistId es obligatorio");
-        }
         if (p.getDireccionDestino() == null || p.getDireccionDestino().isBlank()) {
             throw new IllegalArgumentException("direccionDestino es obligatoria");
         }
-        // fields owned by the delivery lifecycle are never client-supplied
-        p.setCodigo(null);
-        p.setEstado("Registrado");
-        p.setIntentos(0);
-        p.setPaqueteOrigenId(null);
-        p.setDespachadoAt(null);
-        p.setEntregadoAt(null);
-        p.setFechaReprogramada(null);
         if (p.getFechaCompromiso() == null) {
             throw new IllegalArgumentException("fechaCompromiso es obligatoria");
         }
-        PaqueteEntity nuevo = paqueteRepository.save(p);
-        eventoRepository.save(new EventoSeguimientoEntity(null, nuevo.getPaqueteId(), "Registrado",
-                "Paquete registrado", LocalDateTime.now()));
-        return nuevo;
+        // Center, state, code and attempts are decided by the database (crear_envio).
+        String punto = GeoJson.parsePoint(p.getUbicacionDestino()).toGeoJson();
+        return findById(paqueteRepository.crearEnvio(p, punto));
     }
 
     /** Address change by the owner cliente or a despachador; the audit trigger reads app.user_id. */
     @Transactional
-    public PaqueteEntity cambiarDireccion(Integer id, String direccion, AuthUser u) {
+    public PaqueteEntity cambiarDireccion(Integer id, String direccion, Object ubicacion, AuthUser u) {
         PaqueteEntity p = findById(id);
         if (u.esCliente() && !paqueteRepository.esVisible(id, u.rol(), u.uid())) {
             throw new AccessDeniedException("Paquete de otro usuario");
@@ -115,6 +104,9 @@ public class PaqueteService {
         exigirDestinoModificable(p);
         paqueteRepository.setAppUser(u.uid());
         paqueteRepository.updateDireccion(id, direccion);
+        if (ubicacion != null) {
+            paqueteRepository.updateUbicacionDestino(id, GeoJson.parsePoint(ubicacion).toGeoJson());
+        }
         p.setDireccionDestino(direccion);
         return p;
     }
@@ -130,6 +122,9 @@ public class PaqueteService {
     @Transactional
     public PaqueteEntity updatePaquete(PaqueteEntity paqueteEntity, AuthUser actor) {
         paqueteRepository.setAppUser(actor.uid());
+        if (paqueteEntity.getCentroDistId() == null) {
+            throw new IllegalArgumentException("centroDistId es obligatorio");
+        }
         PaqueteEntity paqueteExistente = paqueteRepository.findByIdForUpdate(paqueteEntity.getPaqueteId())
                 .orElseThrow(() -> new NoSuchElementException("Paquete inexistente"));
         if (paqueteEntity.getCodigo() != null) {
@@ -186,9 +181,10 @@ public class PaqueteService {
     }
 
     @Transactional
-    public PaqueteEntity registrarEntregado(Integer paqueteId, Integer rutaId, AuthUser usuario) {
+    public PaqueteEntity registrarEntregado(Integer paqueteId, Integer rutaId, Object ubicacion, AuthUser usuario) {
         verificarRutaPropia(rutaId, usuario);
-        paqueteRepository.registrarExitosa(paqueteId, rutaId);
+        paqueteRepository.registrarExitosa(paqueteId, rutaId,
+                ubicacion == null ? null : GeoJson.parsePoint(ubicacion).toGeoJson());
         return findById(paqueteId);
     }
 
