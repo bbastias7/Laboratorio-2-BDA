@@ -1,0 +1,33 @@
+/* Map (Leaflet). Shapes are styled here, not in JS, so they follow the design tokens and the dark theme. */
+.map-frame {
+  position: relative; z-index: 0; /* keep Leaflet panes (z-index up to 1000) below the app shell overlays */
+  border: var(--border-width-hairline) solid var(--color-border-subtle);
+  border-radius: var(--radius-card); overflow: hidden; background: var(--color-surface-sunken);
+}
+.map-canvas { width: 100%; height: 100%; font-family: inherit; }
+.map-shape { stroke-linejoin: round; }
+.map-comuna { stroke: var(--color-border-strong); fill: none; }
+.map-cobertura { stroke: var(--color-status-info-fill); fill: var(--color-status-info-fill); fill-opacity: 0.16; }
+.map-centro { stroke: var(--color-surface-raised); fill: var(--color-action-primary); fill-opacity: 1; }
+.map-frame .leaflet-popup-content-wrapper { background: var(--color-surface-overlay); color: var(--color-text-primary); }
+.map-frame .leaflet-popup-tip { background: var(--color-surface-overlay); }
+.map-frame .leaflet-popup-content { margin: var(--space-4) var(--space-5); }
+.map-legend { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-7); color: var(--color-text-secondary); font-size: var(--typography-body-sm-size); }
+.map-legend span { display: inline-flex; align-items: center; gap: var(--space-3); }
+.map-legend i { width: 0.9rem; height: 0.9rem; border: 2px solid; display: inline-block; }
+.map-legend .k-comuna { border-color: var(--color-border-strong); }
+.map-legend .k-cobertura { border-color: var(--color-status-info-fill); background: color-mix(in oklch, var(--color-status-info-fill) 16%, transparent); }
+.map-legend .k-centro { border-color: var(--color-surface-raised); background: var(--color-action-primary); border-radius: 50%; box-shadow: 0 0 0 1px var(--color-border-strong); }
+.map-picked { stroke: var(--color-surface-raised); fill: var(--color-status-info-fill); fill-opacity: 1; }
+.map-ruta { fill: none; }
+.map-parada { fill-opacity: 0.9; }
+.map-serie-0 { stroke: #2563eb; }
+.map-serie-1 { stroke: #c2410c; }
+.map-serie-2 { stroke: #15803d; }
+.map-serie-3 { stroke: #7e22ce; }
+.map-parada.map-serie-0 { fill: #2563eb; }
+.map-parada.map-serie-1 { fill: #c2410c; }
+.map-parada.map-serie-2 { fill: #15803d; }
+.map-parada.map-serie-3 { fill: #7e22ce; }
+.map-vehiculo { stroke: var(--color-surface-raised); fill: var(--color-text-primary); fill-opacity: 1; }
+.map-fallidas { stroke: var(--color-border-strong); fill: #b91c1c; }

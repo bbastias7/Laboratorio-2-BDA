@@ -1,0 +1,44 @@
+# Local stack: PostGIS database + Keycloak with the logistica-g5 realm.
+#   docker compose up -d
+# Host ports are configurable when the defaults are taken:
+#   DB_PORT=55432 KC_PORT=8081 docker compose up -d   (PowerShell: $env:DB_PORT=55432; docker compose up -d)
+name: logistica-g5
+
+services:
+  db:
+    # postgis/postgis is amd64-only; imresamu/postgis is the multi-arch (amd64 + arm64) build.
+    image: imresamu/postgis:16-3.4
+    environment:
+      POSTGRES_DB: logistica_g5
+      POSTGRES_USER: logistica
+      POSTGRES_PASSWORD: logistica
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Runs once, on the first start of an empty volume, with ON_ERROR_STOP=1.
+      # createDatabase.sql is self-contained (no \i includes) and its CREATE EXTENSION is idempotent.
+      - ./createDatabase.sql:/docker-entrypoint-initdb.d/01-createDatabase.sql:ro
+    healthcheck:
+      # TCP (-h 127.0.0.1): the temporary init server only listens on the unix socket,
+      # so "healthy" means the init scripts finished and the real server is up.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U logistica -d logistica_g5"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      # Must match KEYCLOAK_ISSUER of the backend (published port).
+      KC_HOSTNAME: http://localhost:${KC_PORT:-8081}
+    ports:
+      - "${KC_PORT:-8081}:8080"
+    volumes:
+      - ./keycloak/logistica-g5-realm.json:/opt/keycloak/data/import/logistica-g5-realm.json:ro
+
+volumes:
+  pgdata:
