@@ -12,9 +12,16 @@ import {
   Truck,
   History,
   LockKeyhole,
+  PlusCircle,
+  Route,
+  TriangleAlert,
 } from "lucide-react";
 import { session, get, packages } from "./api";
-import Coverage from "./Coverage";
+import MapView from "./MapView";
+import NewShipment from "./NewShipment";
+import Routes from "./Routes";
+import FailedDeliveries from "./FailedDeliveries";
+import useData from "./useData";
 import "./style.css";
 
 const root = createRoot(document.querySelector("#root"));
@@ -68,31 +75,6 @@ function Login({ error }) {
       </aside>
     </div>
   );
-}
-
-function useData(load, key, revision) {
-  const [result, set] = useState({});
-  useEffect(() => {
-    const controller = new AbortController();
-    const signal = controller.signal;
-    set({});
-    load(signal)
-      .then((data) => {
-        if (!signal.aborted) set({ data, key });
-      })
-      .catch((error) => {
-        if (!signal.aborted)
-          set({
-            key,
-            error:
-              error instanceof TypeError
-                ? "No se pudo conectar con el servidor."
-                : error.message,
-          });
-      });
-    return () => controller.abort();
-  }, [key, revision]);
-  return result.key === key ? result : {};
 }
 
 function Pending({ error }) {
@@ -236,39 +218,86 @@ function Shipments({ items, centers, revision }) {
     </div>
   );
 }
+const views = [
+  { id: "shipments", label: "Envíos", title: "Seguimiento de envíos", icon: Truck },
+  { id: "new", label: "Nuevo envío", title: "Nuevo envío", icon: PlusCircle, roles: ["cliente"] },
+  { id: "routes", label: "Rutas", title: "Rutas de reparto", icon: Route, roles: ["despachador", "repartidor"] },
+  { id: "centers", label: "Centros", title: "Centros y cobertura", icon: MapPin },
+  { id: "failed", label: "Fallidas", title: "Entregas fallidas por comuna", icon: TriangleAlert, roles: ["despachador"] },
+];
+
 function Dashboard() {
-  const [map, showMap] = useState(false);
+  const [view, show] = useState("shipments");
   const [revision, refresh] = useState(0);
   const { data, error } = useData(
     (signal) =>
       Promise.all([
         get("/perfil", signal),
         get("/centros", signal),
-        map ? get("/centros/mapa", signal) : packages(signal),
+        view === "centers" || view === "new"
+          ? get("/centros/mapa", signal)
+          : view === "shipments"
+            ? packages(signal)
+            : null,
       ]),
-    map,
+    view,
     revision,
   );
   const [user, centers, content] = data || [];
+  const [profile, setProfile] = useState(null);
+  useEffect(() => {
+    if (user) setProfile(user);
+  }, [user]);
+
+  let page;
+  if (!data) page = <Pending error={error} />;
+  else if (view === "shipments")
+    page = <Shipments items={content} centers={centers} revision={revision} />;
+  else if (view === "new")
+    page = <NewShipment coverage={content} onCreated={() => show("shipments")} />;
+  else if (view === "routes")
+    page = <Routes role={user.rol} centers={centers} revision={revision} />;
+  else if (view === "failed") page = <FailedDeliveries revision={revision} />;
+  else
+    page = (
+      <div className="layout centers">
+        <article>
+          <h2>
+            <Warehouse />
+            Centros de distribución
+          </h2>
+          {centers.map((c) => (
+            <section key={c.id}>
+              <b>{c.nombre}</b>
+              <p>
+                {c.direccion}, {c.ciudad}
+              </p>
+            </section>
+          ))}
+        </article>
+        <MapView data={content} label="Cobertura de los centros de distribución" />
+      </div>
+    );
+
   return (
     <>
       <header>
         {brand}
         <nav>
-          <button aria-pressed={!map} onClick={() => showMap(false)}>
-            <Truck />
-            Envíos
-          </button>
-          <button aria-pressed={map} onClick={() => showMap(true)}>
-            <MapPin />
-            Centros
-          </button>
+          {views
+            .filter((v) => !v.roles || v.roles.includes(profile?.rol))
+            .map(({ id, label, icon: Icon }) => (
+              <button key={id} aria-pressed={view === id} onClick={() => show(id)}>
+                <Icon />
+                {label}
+              </button>
+            ))}
         </nav>
         <div className="account">
-          {user && (
+          {profile && (
             <span>
-              {user.nombre}
-              <em>{user.rol}</em>
+              {profile.nombre}
+              <em>{profile.rol}</em>
             </span>
           )}
           <button
@@ -284,7 +313,7 @@ function Dashboard() {
       </header>
       <main>
         <div className="row">
-          <h1>{map ? "Centros y cobertura" : "Seguimiento de envíos"}</h1>
+          <h1>{views.find((v) => v.id === view).title}</h1>
           <button
             className="refresh"
             aria-label="Actualizar"
@@ -294,29 +323,7 @@ function Dashboard() {
             Actualizar
           </button>
         </div>
-        {!data ? (
-          <Pending error={error} />
-        ) : map ? (
-          <div className="layout centers">
-            <article>
-              <h2>
-                <Warehouse />
-                Centros de distribución
-              </h2>
-              {centers.map((c) => (
-                <section key={c.id}>
-                  <b>{c.nombre}</b>
-                  <p>
-                    {c.direccion}, {c.ciudad}
-                  </p>
-                </section>
-              ))}
-            </article>
-            <Coverage data={content} />
-          </div>
-        ) : (
-          <Shipments items={content} centers={centers} revision={revision} />
-        )}
+        {page}
       </main>
     </>
   );

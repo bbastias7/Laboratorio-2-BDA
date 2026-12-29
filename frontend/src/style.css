@@ -326,3 +326,24 @@ li p {
     display: none;
   }
 }
+.action {
+  border: 1px solid #ccd4e3;
+  background: white;
+  font-size: 14px;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+form label {
+  margin-bottom: 12px;
+}
+.pin {
+  background: #be123c;
+  border: 3px solid white;
+  border-radius: 50%;
+  box-shadow: 0 0 4px #0006;
+}
+header nav {
+  flex-wrap: wrap;
+}
