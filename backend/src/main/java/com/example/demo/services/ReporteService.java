@@ -31,6 +31,10 @@ public class ReporteService {
         return reporteRepository.rendimiento();
     }
 
+    public String entregasFallidas() {
+        return reporteRepository.entregasFallidas();
+    }
+
     public Alertas alertas(int umbral) {
         if (umbral < 0 || umbral > 100) throw new IllegalArgumentException("Umbral entre 0 y 100");
         return new Alertas(umbral, reporteRepository.repartidoresBajo(umbral), reporteRepository.centrosBajo(umbral));

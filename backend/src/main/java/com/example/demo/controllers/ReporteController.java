@@ -3,6 +3,7 @@ package com.example.demo.controllers;
 import com.example.demo.dto.Dtos.Alertas;
 import com.example.demo.dto.Dtos.Rendimiento;
 import com.example.demo.services.ReporteService;
+import com.example.demo.geo.GeoJson;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -28,6 +29,11 @@ public class ReporteController {
     @GetMapping("/alertas")
     public ResponseEntity<Alertas> alertas(@RequestParam(defaultValue = "85") int umbral) {
         return ResponseEntity.ok(reporteService.alertas(umbral));
+    }
+
+    @GetMapping("/entregas-fallidas")
+    public ResponseEntity<String> entregasFallidas() {
+        return ResponseEntity.ok().header("Content-Type", GeoJson.MEDIA_TYPE).body(reporteService.entregasFallidas());
     }
 
     @PostMapping("/refrescar")

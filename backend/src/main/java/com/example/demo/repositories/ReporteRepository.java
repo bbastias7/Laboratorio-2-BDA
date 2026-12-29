@@ -2,6 +2,7 @@ package com.example.demo.repositories;
 
 import com.example.demo.dto.Dtos.Rendimiento;
 import com.example.demo.dto.Dtos.RendimientoCentro;
+import com.example.demo.geo.GeoJson;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -59,5 +60,14 @@ public class ReporteRepository {
     public void refresh() {
         // The refresh logic lives in the database (see 02-materialViews.sql).
         jdbcTemplate.execute("SELECT refrescar_mv_rendimiento()");
+        jdbcTemplate.execute("REFRESH MATERIALIZED VIEW CONCURRENTLY mv_entregas_fallidas_comuna");
+    }
+
+    /** F5: one MultiPolygon per comuna with its failed attempts, from the materialized view. */
+    public String entregasFallidas() {
+        return jdbcTemplate.queryForObject(GeoJson.featureCollection("""
+                SELECT geom, jsonb_build_object('comuna', nombre, 'fallidas', fallidas, 'intentos', intentos,
+                           'tasaFallo', tasa_fallo) AS props
+                  FROM mv_entregas_fallidas_comuna ORDER BY nombre"""), String.class);
     }
 }
